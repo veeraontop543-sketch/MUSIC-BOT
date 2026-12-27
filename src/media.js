@@ -1,5 +1,20 @@
 const REUSE_MS = 60 * 60_000;
 const cache = new Map();
+const SEARCH_STOP_WORDS = new Set([
+  'and', 'audio', 'cover', 'feat', 'from', 'full', 'hd', 'lyrics', 'lyrical', 'music',
+  'official', 'original', 'remix', 'song', 'the', 'video', 'version', 'with'
+]);
+
+function hasRelevantTokens(query, candidate) {
+  const tokens = text => new Set(
+    (String(text).toLowerCase().match(/[\p{L}\p{M}\p{N}]{3,}/gu) || [])
+      .filter(token => !SEARCH_STOP_WORDS.has(token))
+  );
+  const requested = tokens(query);
+  if (!requested.size) return true;
+  const available = tokens(candidate);
+  return [...requested].some(token => available.has(token));
+}
 
 async function spotifySearch(link) {
   if (!/\/track\//.test(link)) throw new Error('Only single Spotify song links work, not albums or playlists.');
@@ -43,8 +58,14 @@ async function search(query, requester, player) {
   for (const source of sources) {
     try {
       const result = await player.search({ ...query, source }, requester);
-      if (result.tracks?.length) return result;
-      failures.push(`${source} found no matches`);
+      const tracks = result.tracks?.filter(track => hasRelevantTokens(
+        query.query,
+        [track.info?.title, track.info?.author].filter(Boolean).join(' ')
+      )) || [];
+      if (tracks.length) return { ...result, tracks };
+      failures.push(result.tracks?.length
+        ? `${source} found no relevant matches`
+        : `${source} found no matches`);
     } catch (err) {
       const message = String(err?.message || err);
       if (err?.name === 'AbortError' || err?.name === 'TimeoutError'
@@ -57,7 +78,7 @@ async function search(query, requester, player) {
       console.warn(`[search] ${source} search failed; trying the next source: ${err.message}`);
     }
   }
-  if (failures.every(failure => failure.endsWith('found no matches'))) {
+  if (failures.every(failure => /found no (?:relevant )?matches$/.test(failure))) {
     throw new Error(`No matching song found. ${failures.join('; ')}`);
   }
   throw new Error(`Search failed on available sources: ${failures.join('; ')}`);
@@ -108,7 +129,7 @@ async function getSoundCloudFallback(seed, player) {
   const query = [info.title, info.author].filter(Boolean).join(' ');
   const requesterName = seed.userData?.requesterName || 'Autoplay';
   const result = await player.search({ query, source: 'scsearch' }, { username: requesterName });
-  const track = result.tracks?.[0];
+  const track = result.tracks?.find(candidate => hasRelevantTokens(info.title, candidate.info?.title));
   if (track) {
     track.userData = { ...track.userData, requesterName };
   }

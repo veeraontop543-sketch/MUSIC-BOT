@@ -2,29 +2,30 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const media = require('../src/media');
 
-const track = title => ({
+const track = (title, author) => ({
   info: {
     title,
+    author,
     uri: `https://soundcloud.com/test/${encodeURIComponent(title)}`,
     duration: 180_000
   },
   userData: {}
 });
 
-test('text searches fall back through SoundCloud, YouTube Music, and YouTube', async () => {
+test('text searches skip irrelevant tracks and fall back through available sources', async () => {
   const calls = [];
   const player = {
     async search(query) {
       calls.push(query.source);
-      if (query.source !== 'ytsearch') return { tracks: [] };
-      return { tracks: [track('YouTube result')] };
+      if (query.source === 'ytsearch') return { tracks: [track('Fallback query YouTube result')] };
+      return { tracks: [track('Chiri Thottu', 'Justin Prabhakaran')] };
     }
   };
 
   const result = await media.getTrack('unique fallback query 2026', { username: 'tester' }, player);
 
   assert.deepEqual(calls, ['scsearch', 'ytmsearch', 'ytsearch']);
-  assert.equal(result.info.title, 'YouTube result');
+  assert.equal(result.info.title, 'Fallback query YouTube result');
   assert.equal(result.userData.requesterName, 'tester');
 });
 
@@ -65,7 +66,11 @@ test('autoplay searches SoundCloud first and excludes previously played tracks',
       calls.push(query.source);
       return {
         tracks: query.source === 'scsearch'
-          ? [track('Already played'), track('New related track')]
+          ? [
+              track('Chiri Thottu', 'Justin Prabhakaran'),
+              track('Already played', 'Artist'),
+              track('New related track', 'Artist')
+            ]
           : []
       };
     }
@@ -86,7 +91,7 @@ test('YouTube playback fallback searches SoundCloud and preserves requester attr
   const player = {
     async search(query, requester) {
       calls.push({ query, requester });
-      return { tracks: [track('SoundCloud alternative')] };
+      return { tracks: [track('Song title SoundCloud alternative')] };
     }
   };
   const failedTrack = {
@@ -98,8 +103,22 @@ test('YouTube playback fallback searches SoundCloud and preserves requester attr
 
   assert.equal(calls[0].query.source, 'scsearch');
   assert.match(calls[0].query.query, /Song title Artist/);
-  assert.equal(fallback.info.title, 'SoundCloud alternative');
+  assert.equal(fallback.info.title, 'Song title SoundCloud alternative');
   assert.equal(fallback.userData.requesterName, 'Music fan');
+});
+
+test('YouTube playback fallback rejects unrelated SoundCloud tracks', async () => {
+  const player = {
+    async search() {
+      return { tracks: [track('Chiri Thottu', 'Justin Prabhakaran')] };
+    }
+  };
+  const failedTrack = {
+    info: { title: 'KALYANI (Remix)', author: 'ARJN', sourceName: 'youtube' },
+    userData: { requesterName: 'Music fan' }
+  };
+
+  assert.equal(await media.getSoundCloudFallback(failedTrack, player), null);
 });
 
 test('node timeouts are reported as availability errors instead of missing songs', async () => {
