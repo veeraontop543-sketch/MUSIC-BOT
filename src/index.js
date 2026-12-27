@@ -7,6 +7,7 @@ const {
 const media = require('./media');
 const { createHealthServer } = require('./healthServer');
 const { createLavalinkManager } = require('./lavalink');
+const { startNodeKeepalive } = require('./keepalive');
 const { GuildPlayer } = require('./lavalinkPlayer');
 const commands = require('./commands');
 const store = require('./store');
@@ -406,6 +407,7 @@ async function onReady() {
   if (!client.lavalink.useable) {
     console.error('[lavalink] No audio node is available. Check LAVALINK_HOST, LAVALINK_PORT, LAVALINK_PASSWORD and LAVALINK_SECURE.');
   }
+  startNodeKeepalive();
   try {
     await client.application.commands.set(commands);
     console.log('[startup] Slash commands registered globally.');

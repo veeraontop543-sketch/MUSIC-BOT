@@ -42,7 +42,7 @@ async function spotifySearch(link) {
   return decode(`${title} ${artist || ''}`).trim();
 }
 
-async function search(query, requester, player) {
+async function runSearch(query, requester, player) {
   if (player.node && !player.node.connected) {
     throw new Error('The Lavalink node is disconnected. Wait for it to reconnect, then try again.');
   }
@@ -82,6 +82,28 @@ async function search(query, requester, player) {
     throw new Error(`No matching song found. ${failures.join('; ')}`);
   }
   throw new Error(`Search failed on available sources: ${failures.join('; ')}`);
+}
+
+// A node that is waking up rejects the first request. Give it a couple of tries before failing.
+const WAKE_RETRIES = 2;
+let wakeDelayMs = 2500;
+const setWakeRetryDelay = ms => { wakeDelayMs = Number(ms); };
+const isWakeError = err => /disconnected|timed out|timeout|aborted|econnrefused|fetch failed|socket hang up|network|unavailable/i
+  .test(String(err?.message || err));
+
+async function search(query, requester, player) {
+  let lastError;
+  for (let attempt = 0; attempt <= WAKE_RETRIES; attempt++) {
+    try {
+      return await runSearch(query, requester, player);
+    } catch (err) {
+      lastError = err;
+      if (!isWakeError(err) || attempt === WAKE_RETRIES) throw err;
+      console.warn(`[search] Node not ready (${err.message}); retry ${attempt + 1}/${WAKE_RETRIES} in ${wakeDelayMs}ms`);
+      await new Promise(resolve => setTimeout(resolve, wakeDelayMs));
+    }
+  }
+  throw lastError;
 }
 
 async function getTrack(query, requester, player) {
@@ -136,4 +158,4 @@ async function getSoundCloudFallback(seed, player) {
   return track || null;
 }
 
-module.exports = { getTrack, getRelated, getSoundCloudFallback };
+module.exports = { getTrack, getRelated, getSoundCloudFallback, setWakeRetryDelay };

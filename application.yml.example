@@ -1,12 +1,19 @@
 server:
-  port: 2333
+  port: ${PORT:10000}
   address: 0.0.0.0
+  http2:
+    enabled: false
 
 lavalink:
+  plugins:
+    # Keep this hash equal to the one in the lavalink repository's application.yml.
+    # https://maven.lavalink.dev/snapshots/dev/lavalink/youtube/youtube-plugin/maven-metadata.xml
+    - dependency: "dev.lavalink.youtube:youtube-plugin:cf4e0c0d55f63549405160682380c68430d499d8"
+      snapshot: true
   server:
     password: "${LAVALINK_PASSWORD}"
     sources:
-      youtube: false
+      youtube: false # required: the plugin replaces the built-in source
       bandcamp: true
       soundcloud: true
       twitch: false
@@ -20,18 +27,29 @@ lavalink:
     youtubeSearchEnabled: false
     soundcloudSearchEnabled: true
     gc-warnings: true
-  plugins:
-    - dependency: "dev.lavalink.youtube:youtube-plugin:1.18.2"
-      snapshot: false
 
 plugins:
   youtube:
     enabled: true
     allowSearch: true
     allowDirectVideoIds: true
+    allowDirectPlaylistIds: true
     clients:
       - WEB
+      - MWEB
+      - WEBEMBEDDED
       - ANDROID_VR
+      - TVHTML5_SIMPLY
+      - IOS
+      - MUSIC
+    oauth:
+      # First boot prints a google.com/device code in the node logs. Sign in once with a burner
+      # Google account, copy the printed refresh token into `vr:`, then delete `initialize`.
+      initialize: "VR"
+      maxConsecutiveRefreshFailCount: 3
+      randomRotation: false
+      vr: []
+      tv: []
 
 logging:
   file:
@@ -39,3 +57,4 @@ logging:
   level:
     root: INFO
     lavalink: INFO
+    dev.lavalink.youtube.oauth.YoutubeOauth2Handler: INFO
