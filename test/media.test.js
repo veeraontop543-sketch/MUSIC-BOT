@@ -11,21 +11,36 @@ const track = title => ({
   userData: {}
 });
 
-test('text searches prefer SoundCloud for tracks and fall back to YouTube when empty', async () => {
+test('text searches fall back through SoundCloud, YouTube Music, and YouTube', async () => {
   const calls = [];
   const player = {
     async search(query) {
       calls.push(query.source);
-      if (query.source === 'scsearch') return { tracks: [] };
+      if (query.source !== 'ytsearch') return { tracks: [] };
       return { tracks: [track('YouTube result')] };
     }
   };
 
   const result = await media.getTrack('unique fallback query 2026', { username: 'tester' }, player);
 
-  assert.deepEqual(calls, ['scsearch', 'ytsearch']);
+  assert.deepEqual(calls, ['scsearch', 'ytmsearch', 'ytsearch']);
   assert.equal(result.info.title, 'YouTube result');
   assert.equal(result.userData.requesterName, 'tester');
+});
+
+test('text searches use YouTube Music before YouTube when SoundCloud has no result', async () => {
+  const calls = [];
+  const player = {
+    async search(query) {
+      calls.push(query.source);
+      return { tracks: query.source === 'ytmsearch' ? [track('YouTube Music result')] : [] };
+    }
+  };
+
+  const result = await media.getTrack('unique YouTube Music query 2026', { username: 'tester' }, player);
+
+  assert.deepEqual(calls, ['scsearch', 'ytmsearch']);
+  assert.equal(result.info.title, 'YouTube Music result');
 });
 
 test('text searches use SoundCloud without requesting YouTube when it has a result', async () => {
@@ -93,7 +108,7 @@ test('node timeouts are reported as availability errors instead of missing songs
     node: { connected: true },
     async search(query) {
       calls.push(query.source);
-      if (query.source === 'scsearch') return { tracks: [] };
+      if (query.source !== 'ytsearch') return { tracks: [] };
       const err = new Error('The operation was aborted due to timeout');
       err.name = 'TimeoutError';
       throw err;
@@ -104,7 +119,7 @@ test('node timeouts are reported as availability errors instead of missing songs
     media.getTrack('unique timeout query 2026', { username: 'tester' }, player),
     /Lavalink search timed out/
   );
-  assert.deepEqual(calls, ['scsearch', 'ytsearch']);
+  assert.deepEqual(calls, ['scsearch', 'ytmsearch', 'ytsearch']);
 });
 
 test('search does not query a disconnected Lavalink node', async () => {

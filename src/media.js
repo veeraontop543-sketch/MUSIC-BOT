@@ -38,7 +38,7 @@ async function search(query, requester, player) {
     return result;
   }
 
-  const sources = query.source ? [query.source] : ['scsearch', 'ytsearch'];
+  const sources = query.source ? [query.source] : ['scsearch', 'ytmsearch', 'ytsearch'];
   const failures = [];
   for (const source of sources) {
     try {

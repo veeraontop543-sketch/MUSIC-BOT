@@ -59,9 +59,9 @@ Developer Portal. The bot also supports slash commands without that intent.
 ## Features
 
 - Per-server queues, volume, single-track loop, pause/resume/skip/stop and player controls.
-- Autoplay, enabled by default; it tries SoundCloud before YouTube and stops when nobody else is listening. Failed YouTube playback also retries through SoundCloud. `/autoplay` toggles it.
+- Autoplay, enabled by default; it tries SoundCloud before YouTube Music and YouTube, then stops when nobody else is listening. Failed YouTube playback also retries through SoundCloud. `/autoplay` toggles it.
 - `/247` rejoins a voice channel after a restart or disconnect; `/leave` turns it off.
-- SoundCloud-first search and playback fallback with YouTube as a search fallback, plus YouTube, SoundCloud and Spotify links, subject to source/provider availability.
+- SoundCloud-first search with YouTube Music and YouTube fallbacks, plus YouTube, SoundCloud and Spotify links, subject to source/provider availability.
 - Per-server bot images and player GIFs.
 
 Settings commands need **Manage Server**. Also give the bot **Attach Files** and **Read Message
