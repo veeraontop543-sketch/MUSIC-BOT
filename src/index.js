@@ -764,7 +764,10 @@ async function createClient() {
   if (!canRead) console.warn('[startup] Message Content Intent is OFF: prefix commands only work by mentioning the bot.');
   const intents = [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.GuildMessages];
   if (canRead) intents.push(GatewayIntentBits.MessageContent);
-  client = new Client({ intents });
+  client = new Client({
+    intents,
+    presence: { status: PresenceUpdateStatus.Online, activities: [{ name: '/play', type: ActivityType.Listening }] }
+  });
   client.lavalink = createLavalinkManager(client);
   client.on('raw', data => {
     client.lavalink.sendRawData(data).catch(err => console.warn('[lavalink] Could not forward Discord voice data:', err.message));
