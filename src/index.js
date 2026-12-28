@@ -83,39 +83,43 @@ function friendlyDuration(sec) {
   return m ? `${m}m ${s}s` : `${s}s`;
 }
 
-// Swap any value with a custom emoji ID like '<:name:123456789>' later.
-const PANEL_EMOJI = {
-  down: '🔉',
-  back: '⏮️',
-  pause: '⏸️',
-  skip: '⏭️',
-  up: '🔊',
-  shuffle: '🔀',
-  loop: '🔁',
-  stop: '⏹️',
-  autoplay: '📻',
-  playlist: '🎶'
+// Custom blue player icons, uploaded as Discord application emojis.
+const E = {
+  voldown: '<:voldown:1587160333301194782>',
+  volup: '<:volup:1587160335717236757>',
+  back: '<:back:1587160304960413923>',
+  pause: '<:pause:1587160310299623554>',
+  resume: '<:resume:1587160320257040437>',
+  skip: '<:skip:1587160325050998966>',
+  stop: '<:stop:1587160327437426728>',
+  shuffle: '<:shuffle:1587160322685542450>',
+  loop: '<:loop:1587160307737038929>',
+  autoplay: '<:autoplay:1587160302909132921>',
+  playlist: '<:playlist:1587160312749101066>'
 };
 
-function buttons() {
-  const button = (id, label, emoji) =>
-    new ButtonBuilder().setCustomId(id).setLabel(label).setEmoji(emoji).setStyle(ButtonStyle.Secondary);
+function buttons(player) {
+  const paused = Boolean(player?.lavalinkPlayer?.paused);
+  const button = (id, label, emoji, style = ButtonStyle.Secondary) =>
+    new ButtonBuilder().setCustomId(id).setLabel(label).setEmoji(emoji).setStyle(style);
   return [
     new ActionRowBuilder().addComponents(
-      button('m_down', 'Down', PANEL_EMOJI.down),
-      button('m_back', 'Back', PANEL_EMOJI.back),
-      button('m_toggle', 'Pause', PANEL_EMOJI.pause),
-      button('m_skip', 'Skip', PANEL_EMOJI.skip),
-      button('m_up', 'Up', PANEL_EMOJI.up)
+      button('m_down', 'Down', E.voldown),
+      button('m_back', 'Back', E.back),
+      button('m_toggle', paused ? 'Resume' : 'Pause', paused ? E.resume : E.pause, ButtonStyle.Primary),
+      button('m_skip', 'Skip', E.skip, ButtonStyle.Primary)
     ),
     new ActionRowBuilder().addComponents(
-      button('m_shuffle', 'Shuffle', PANEL_EMOJI.shuffle),
-      button('m_loop', 'Loop', PANEL_EMOJI.loop),
-      button('m_stop', 'Stop', PANEL_EMOJI.stop)
+      button('m_up', 'Up', E.volup)
     ),
     new ActionRowBuilder().addComponents(
-      button('m_autoplay', 'AutoPlay', PANEL_EMOJI.autoplay),
-      button('m_playlist', 'Playlist', PANEL_EMOJI.playlist)
+      button('m_shuffle', 'Shuffle', E.shuffle),
+      button('m_loop', 'Loop', E.loop),
+      button('m_stop', 'Stop', E.stop, ButtonStyle.Danger)
+    ),
+    new ActionRowBuilder().addComponents(
+      button('m_autoplay', 'AutoPlay', E.autoplay),
+      button('m_playlist', 'Playlist', E.playlist)
     )
   ];
 }
@@ -130,7 +134,7 @@ function playerMessage(player, status, canAttach = true) {
   const positionSec = (player.lavalinkPlayer?.position || 0) / 1000;
   return {
     embeds: [embed(player.current, status, name, positionSec, accent(player.guildId))],
-    components: buttons(),
+    components: buttons(player),
     files: name ? [new AttachmentBuilder(player.gif, { name })] : []
   };
 }
@@ -190,13 +194,21 @@ function getPlayer(guildId) {
 
 // Shared by slash commands and buttons. Returns the reply text, or a payload object.
 async function control(player, action) {
-  if (action === 'pause') return await player.pause() ? 'Paused.' : 'Nothing is playing.';
+  if (action === 'pause') {
+    const ok = await player.pause();
+    if (ok) updatePanel(player);
+    return ok ? 'Paused.' : 'Nothing is playing.';
+  }
   if (action === 'toggle') {
-    if (await player.pause()) return 'Paused.';
-    if (await player.resume()) return 'Resumed.';
+    if (await player.pause()) { updatePanel(player); return 'Paused.'; }
+    if (await player.resume()) { updatePanel(player); return 'Resumed.'; }
     return 'Nothing is playing.';
   }
-  if (action === 'resume') return await player.resume() ? 'Resumed.' : 'Nothing is paused.';
+  if (action === 'resume') {
+    const ok = await player.resume();
+    if (ok) updatePanel(player);
+    return ok ? 'Resumed.' : 'Nothing is paused.';
+  }
   if (action === 'skip') return await player.skip() ? 'Skipped.' : 'Nothing to skip.';
   if (action === 'loop') {
     player.loop = !player.loop;
