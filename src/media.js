@@ -54,41 +54,83 @@ async function runSearch(query, requester, player) {
   }
 
   const sources = query.source ? [query.source] : ['scsearch', 'ytmsearch', 'ytsearch'];
-  const failures = [];
-  for (const source of sources) {
-    try {
-      const result = await player.search({ ...query, source }, requester);
-      const tracks = result.tracks?.filter(track => hasRelevantTokens(
-        query.query,
-        [track.info?.title, track.info?.author].filter(Boolean).join(' ')
-      )) || [];
-      if (tracks.length) return { ...result, tracks };
-      failures.push(result.tracks?.length
-        ? `${source} found no relevant matches`
-        : `${source} found no matches`);
-    } catch (err) {
-      const message = String(err?.message || err);
-      if (err?.name === 'AbortError' || err?.name === 'TimeoutError'
-        || /no nodes are available|aborted due to timeout|timed out/i.test(message)) {
-        throw new Error(/no nodes are available/i.test(message)
-          ? 'The Lavalink node is disconnected. Wait for it to reconnect, then try again.'
-          : 'Lavalink search timed out. The node may be waking up or overloaded; try again shortly.');
-      }
-      failures.push(`${source}: ${err.message}`);
-      console.warn(`[search] ${source} search failed; trying the next source: ${err.message}`);
-    }
+  if (sources.length === 1) {
+    const [source] = sources;
+    const result = await player.search({ ...query, source }, requester).catch(err => { throw normaliseSearchError(err); });
+    const tracks = result.tracks?.filter(track => hasRelevantTokens(
+      query.query,
+      [track.info?.title, track.info?.author].filter(Boolean).join(' ')
+    )) || [];
+    if (tracks.length) return { ...result, tracks };
+    throw new Error(`No matching song found. ${result.tracks?.length
+      ? `${source} found no relevant matches`
+      : `${source} found no matches`}`);
   }
-  if (failures.every(failure => /found no (?:relevant )?matches$/.test(failure))) {
+
+  // All sources run at once; the first non-empty answer wins while the slower
+  // ones keep timing out in the background. Three sequential round-trips
+  // against a cold node (the reason searches took over a minute) collapse
+  // into one.
+  const failures = [];
+  const attempts = sources.map(source => player.search({ ...query, source }, requester).then(result => {
+    const tracks = result.tracks?.filter(track => hasRelevantTokens(
+      query.query,
+      [track.info?.title, track.info?.author].filter(Boolean).join(' ')
+    )) || [];
+    if (!tracks.length) {
+      const reason = result.tracks?.length
+        ? `${source} found no relevant matches`
+        : `${source} found no matches`;
+      failures.push(reason);
+      throw new Error(reason);
+    }
+    return { ...result, tracks };
+  }, err => {
+    const message = String(err?.message || err);
+    failures.push(`${source}: ${message}`);
+    console.warn(`[search] ${source} search failed: ${message}`);
+    throw err;
+  }));
+
+  // Return the moment one source delivers; stragglers are left to finish or
+  // time out in the background instead of holding the queue hostage.
+  const winner = await new Promise(resolve => {
+    let pending = sources.length;
+    for (const attempt of attempts) {
+      attempt.then(result => resolve({ done: true, result }), () => {
+        if (--pending === 0) resolve({ done: false });
+      });
+    }
+  });
+  if (winner.done) return winner.result;
+
+  const timedOut = failures.find(failure => /AbortError|TimeoutError|no nodes are available|aborted due to timeout|timed out/i.test(failure));
+  if (timedOut) throw normaliseSearchError(new Error(timedOut));
+
+  if (failures.length === sources.length
+    && failures.every(failure => /found no (?:relevant )?matches$/.test(failure))) {
     throw new Error(`No matching song found. ${failures.join('; ')}`);
   }
   throw new Error(`Search failed on available sources: ${failures.join('; ')}`);
 }
 
-// A node that is waking up rejects the first request. Give it a couple of tries before failing.
+function normaliseSearchError(err) {
+  const message = String(err?.message || err);
+  if (err?.name === 'AbortError' || err?.name === 'TimeoutError'
+    || /no nodes are available|aborted due to timeout|timed out/i.test(message)) {
+    return new Error(/no nodes are available/i.test(message)
+      ? 'The Lavalink node is disconnected. Wait for it to reconnect, then try again.'
+      : 'Lavalink search timed out. The node may be waking up or overloaded; try again shortly.');
+  }
+  return err instanceof Error ? err : new Error(message);
+}
+
+// A node that is waking up rejects the first request — or answers it with an
+// empty list. Give it a couple of tries before failing.
 const WAKE_RETRIES = 2;
 let wakeDelayMs = 2500;
 const setWakeRetryDelay = ms => { wakeDelayMs = Number(ms); };
-const isWakeError = err => /disconnected|timed out|timeout|aborted|econnrefused|fetch failed|socket hang up|network|unavailable/i
+const isWakeError = err => /disconnected|timed out|timeout|aborted|econnrefused|fetch failed|socket hang up|network|unavailable|no matching song|found no (?:relevant )?matches/i
   .test(String(err?.message || err));
 
 async function search(query, requester, player) {

@@ -1,6 +1,6 @@
 require('dotenv').config();
 const {
-  Client, GatewayIntentBits, ActivityType, PresenceUpdateStatus, Events, MessageFlags,
+  Client, GatewayIntentBits, PresenceUpdateStatus, Events, MessageFlags,
   PermissionFlagsBits, EmbedBuilder, ButtonBuilder, ButtonStyle, ActionRowBuilder,
   AttachmentBuilder, REST, Routes
 } = require('discord.js');
@@ -14,7 +14,7 @@ const store = require('./store');
 const images = require('./images');
 
 const TOKEN = process.env.DISCORD_TOKEN?.trim();
-const DEFAULT_PREFIX = process.env.PREFIX?.trim() || '!';
+const DEFAULT_PREFIX = process.env.PREFIX?.trim() || '/';
 const AUTO_LINK = String(process.env.AUTO_LINK).toLowerCase() !== 'false';
 const MUSIC_LINK = /https?:\/\/(?:(?:www|m|music)\.)?(?:youtube\.com\/(?:watch\?|shorts\/|live\/)|youtu\.be\/|soundcloud\.com\/|on\.soundcloud\.com\/|open\.spotify\.com\/(?:intl-[a-z-]+\/)?track\/)[^\s<>|]+/i;
 const PRIVATE = MessageFlags.Ephemeral;
@@ -51,27 +51,55 @@ function formatDuration(sec) {
 // Square brackets in a title would break the link.
 const clean = text => String(text).replace(/\[/g, '(').replace(/\]/g, ')').slice(0, 200);
 
-function embed(song, status, gifName) {
-  const body = song
-    ? `[${clean(song.title)}](${song.url})\n\n**Artist:** ${song.artist || 'Unknown'}\n**Duration:** ${formatDuration(song.duration)}\n**Requested by:** ${song.requester}`
-    : 'Use /play to start music.';
-  const e = new EmbedBuilder().setColor(0x8B5CF6).setTitle('✦ ULTRA MUSIC PLAYER')
-    .setDescription(`**${status || (song ? 'Now playing' : 'Queue finished')}**\n${body}`)
-    .setFooter({ text: 'Crystal Audio • Smooth Streaming • Premium Player' }).setTimestamp();
-  if (song?.thumbnail) e.setThumbnail(song.thumbnail);
+function embed(song, status, gifName, positionSec) {
+  const e = new EmbedBuilder().setColor(0x5865F2).setTitle('MUSIC PANEL');
+  if (song) {
+    e.setDescription(`🔍 [${clean(song.title)}](${song.url})`);
+    e.addFields(
+      { name: '👤 Requested By', value: song.requester || 'Unknown', inline: true },
+      { name: '⏱️ Music Duration', value: friendlyDuration(song.duration), inline: true },
+      { name: '🎧 Music Author', value: String(song.artist || 'Unknown').slice(0, 100), inline: true }
+    );
+    if (song.thumbnail) e.setThumbnail(song.thumbnail);
+    if (status) e.setFooter({ text: status }).setTimestamp();
+  } else {
+    e.setDescription(`${status || 'Queue finished'}\n\nUse /play to start music.`);
+  }
   if (gifName) e.setImage(`attachment://${gifName}`);
   return e;
 }
 
+function friendlyDuration(sec) {
+  if (!Number.isFinite(Number(sec)) || Number(sec) <= 0) return 'Live';
+  sec = Math.floor(Number(sec));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  if (h) return `${h}h ${m}m`;
+  return m ? `${m}m ${s}s` : `${s}s`;
+}
+
 function buttons() {
-  const button = (id, label, style) => new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style);
-  return new ActionRowBuilder().addComponents(
-    button('m_pause', 'Pause', ButtonStyle.Secondary),
-    button('m_resume', 'Resume', ButtonStyle.Success),
-    button('m_skip', 'Skip', ButtonStyle.Primary),
-    button('m_loop', 'Loop', ButtonStyle.Secondary),
-    button('m_stop', 'Stop', ButtonStyle.Danger)
-  );
+  const button = (id, label, emoji, style = ButtonStyle.Secondary) =>
+    new ButtonBuilder().setCustomId(id).setLabel(label).setEmoji(emoji).setStyle(style);
+  return [
+    new ActionRowBuilder().addComponents(
+      button('m_down', 'Down', '🔉'),
+      button('m_back', 'Back', '⏮️'),
+      button('m_toggle', 'Pause', '⏸️', ButtonStyle.Primary),
+      button('m_skip', 'Skip', '⏭️', ButtonStyle.Primary)
+    ),
+    new ActionRowBuilder().addComponents(
+      button('m_up', 'Up', '🔊')
+    ),
+    new ActionRowBuilder().addComponents(
+      button('m_shuffle', 'Shuffle', '🔀'),
+      button('m_loop', 'Loop', '🔁'),
+      button('m_stop', 'Stop', '⏹️', ButtonStyle.Danger)
+    ),
+    new ActionRowBuilder().addComponents(
+      button('m_autoplay', 'AutoPlay', '▶️'),
+      button('m_playlist', 'Playlist', '🎶')
+    )
+  ];
 }
 
 // A new GIF for every new song.
@@ -81,8 +109,9 @@ function playerMessage(player, status, canAttach = true) {
     player.gif = images.pickGif(player.guildId, player.gif);
   }
   const name = canAttach && player.gif ? 'player.gif' : null;
+  const positionSec = (player.lavalinkPlayer?.position || 0) / 1000;
   return {
-    embeds: [embed(player.current, status, name)],
+    embeds: [embed(player.current, status, name, positionSec)],
     components: [buttons()],
     files: name ? [new AttachmentBuilder(player.gif, { name })] : []
   };
@@ -126,9 +155,14 @@ function getPlayer(guildId) {
   return players.get(guildId);
 }
 
-// Shared by slash commands and buttons. Returns the reply text.
+// Shared by slash commands and buttons. Returns the reply text, or a payload object.
 async function control(player, action) {
   if (action === 'pause') return await player.pause() ? 'Paused.' : 'Nothing is playing.';
+  if (action === 'toggle') {
+    if (await player.pause()) return 'Paused.';
+    if (await player.resume()) return 'Resumed.';
+    return 'Nothing is playing.';
+  }
   if (action === 'resume') return await player.resume() ? 'Resumed.' : 'Nothing is paused.';
   if (action === 'skip') return await player.skip() ? 'Skipped.' : 'Nothing to skip.';
   if (action === 'loop') {
@@ -139,6 +173,32 @@ async function control(player, action) {
     await player.stop();
     updatePanel(player);
     return 'Stopped and cleared the queue.';
+  }
+  if (action === 'down' || action === 'up') {
+    const current = Number(player.lavalinkPlayer?.volume ?? 100);
+    const target = Math.max(0, Math.min(100, current + (action === 'up' ? 10 : -10)));
+    return `Volume: ${await player.setVolume(target)}%`;
+  }
+  if (action === 'back') {
+    if (!player.current) return 'Nothing is playing.';
+    await player.lavalinkPlayer?.seek(0);
+    return 'Restarted the track.';
+  }
+  if (action === 'shuffle') {
+    const size = await player.shuffle();
+    return size ? `Shuffled ${size} upcoming tracks.` : 'Queue is empty.';
+  }
+  if (action === 'autoplay') {
+    player.autoplay = !player.autoplay;
+    store.set(player.guildId, { autoplay: player.autoplay });
+    return `Autoplay is ${player.autoplay ? 'ON' : 'OFF'}.`;
+  }
+  if (action === 'playlist') {
+    const upcoming = player.queue.slice(0, 15).map((t, n) => `${n + 1}. **${clean(t.title)}**`).join('\n') || 'Queue empty.';
+    const now = player.current ? `Now playing: **${clean(player.current.title)}**\n\n` : '';
+    return {
+      embeds: [new EmbedBuilder().setColor(0x5865F2).setTitle('🎶 Playlist').setDescription((now + upcoming).slice(0, 4000))]
+    };
   }
   return 'Unknown action.';
 }
@@ -155,7 +215,7 @@ function voiceFor(ctx) {
 }
 
 const ADMIN = new Set(['247', 'leave', 'setprefix', 'serveravatar', 'serverbanner', 'resetprofile', 'addgif', 'cleargifs']);
-const HELP = ['play', 'pause', 'resume', 'skip', 'stop', 'queue', 'volume', 'nowplaying', 'loop', 'ping', 'join', 'leave',
+const HELP = ['play', 'pause', 'resume', 'skip', 'stop', 'queue', 'shuffle', 'remove', 'clear', 'seek', 'volume', 'nowplaying', 'loop', 'ping', 'join', 'leave',
   '247', 'autoplay', 'setprefix', 'serveravatar', 'serverbanner', 'resetprofile', 'addgif', 'cleargifs'];
 
 // One handler for slash commands and prefix commands.
@@ -183,7 +243,9 @@ async function run(ctx) {
       const track = await media.getTrack(ctx.query, ctx.user, player.lavalinkPlayer);
       const waiting = Boolean(player.current);
       await player.enqueue(track);
-      return ctx.reply(`${waiting ? 'Queued' : 'Loading'}: **${clean(track.info.title)}**`, true);
+      const position = player.queue.length || 1;
+      const line = `🎵 **Song Added to Queue #${position}**\n[${clean(track.info.title)}](${track.info.uri || ''}) \`${friendlyDuration(track.info.duration / 1000)}\``;
+      return ctx.reply(waiting ? line : `🎵 **Now playing**\n[${clean(track.info.title)}](${track.info.uri || ''}) \`${friendlyDuration(track.info.duration / 1000)}\``, true);
     }
     case 'join': {
       const voice = voiceFor(ctx);
@@ -215,7 +277,7 @@ async function run(ctx) {
       return ctx.reply(`Autoplay is ${player.autoplay ? 'ON' : 'OFF'}.`);
     case 'setprefix': {
       const value = ctx.query;
-      if (!value || value.length > 5 || /\s|`|@|^\//.test(value)) return ctx.reply('Use 1-5 characters: no spaces, @, backticks or leading /.');
+      if (!value || value.length > 5 || /\s|`|@/.test(value)) return ctx.reply('Use 1-5 characters: no spaces, @ or backticks.');
       store.set(guildId, { prefix: value });
       return ctx.reply(`Prefix is now \`${value}\``);
     }
@@ -250,7 +312,32 @@ async function run(ctx) {
     case 'queue': {
       const upcoming = player.queue.slice(0, 15).map((t, n) => `${n + 1}. **${clean(t.title)}**`).join('\n') || 'Queue empty.';
       const now = player.current ? `Now playing: **${clean(player.current.title)}**\n\n` : '';
-      return ctx.send({ embeds: [new EmbedBuilder().setColor(0x8B5CF6).setTitle('✦ Music Queue').setDescription((now + upcoming).slice(0, 4000))] });
+      return ctx.send({ embeds: [new EmbedBuilder().setColor(0x5865F2).setTitle('🎶 Playlist').setDescription((now + upcoming).slice(0, 4000))] });
+    }
+    case 'shuffle': {
+      const size = await player.shuffle();
+      if (!size) return ctx.reply('Queue is empty.');
+      return ctx.reply(`Shuffled ${size} upcoming tracks.`);
+    }
+    case 'remove': {
+      const position = Number(ctx.query);
+      if (!ctx.query || !Number.isInteger(position) || position < 1) return ctx.reply('Give the queue position from `queue`, e.g. `/remove 2`.');
+      const title = await player.removeAt(position);
+      return ctx.reply(`Removed **${clean(title)}** from the queue.`);
+    }
+    case 'clear': {
+      const size = await player.clearQueue();
+      return ctx.reply(size ? `Cleared ${size} upcoming tracks.` : 'Queue is already empty.');
+    }
+    case 'seek': {
+      const value = String(ctx.query || '').trim();
+      const parts = value.split(':').map(Number);
+      const seconds = parts.length === 2 && parts.every(Number.isFinite)
+        ? parts[0] * 60 + parts[1]
+        : Number(value);
+      if (!value || !Number.isFinite(seconds)) return ctx.reply('Give a time like `90` or `1:30`.');
+      await player.seek(seconds);
+      return ctx.reply(`Seeked to ${formatDuration(seconds)}.`);
     }
     case 'nowplaying':
       return ctx.send(playerMessage(player, player.current ? 'Now playing' : 'Nothing playing'));
@@ -277,7 +364,7 @@ function slashContext(i) {
   };
 }
 
-const ALIASES = { p: 'play', np: 'nowplaying', q: 'queue', s: 'skip', vol: 'volume', dc: 'leave' };
+const ALIASES = { p: 'play', np: 'nowplaying', q: 'queue', s: 'skip', vol: 'volume', dc: 'leave', rm: 'remove', sh: 'shuffle' };
 
 async function onMessage(message) {
   if (!message.inGuild() || message.author.bot || !message.content) return;
@@ -322,8 +409,9 @@ async function onInteraction(interaction) {
   if (!interaction.inGuild() || !(interaction.isChatInputCommand() || interaction.isButton())) return;
   try {
     if (interaction.isButton()) {
-      const content = await control(getPlayer(interaction.guildId), interaction.customId.replace('m_', ''));
-      await interaction.reply({ flags: PRIVATE, content });
+      const result = await control(getPlayer(interaction.guildId), interaction.customId.replace('m_', ''));
+      const payload = typeof result === 'string' ? { flags: PRIVATE, content: result } : { ...result, flags: PRIVATE };
+      await interaction.reply(payload);
     } else {
       await run(slashContext(interaction));
     }
@@ -398,7 +486,7 @@ async function createClient() {
 
 async function onReady() {
   console.log(`✅ Logged in as ${client.user.tag}`);
-  client.user.setPresence({ status: PresenceUpdateStatus.DoNotDisturb, activities: [{ name: 'Ultra Premium Music', type: ActivityType.Listening }] });
+  client.user.setPresence({ status: PresenceUpdateStatus.Online });
   try {
     await client.lavalink.init(client.user);
   } catch (err) {

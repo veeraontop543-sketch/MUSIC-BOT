@@ -32,7 +32,7 @@ test('text searches skip irrelevant tracks and fall back through available sourc
   assert.equal(result.userData.requesterName, 'tester');
 });
 
-test('text searches use YouTube Music before YouTube when SoundCloud has no result', async () => {
+test('text searches race every source and YouTube Music still wins its result', async () => {
   const calls = [];
   const player = {
     async search(query) {
@@ -43,11 +43,12 @@ test('text searches use YouTube Music before YouTube when SoundCloud has no resu
 
   const result = await media.getTrack('unique YouTube Music query 2026', { username: 'tester' }, player);
 
-  assert.deepEqual(calls, ['scsearch', 'ytmsearch']);
+  // Sources race in parallel; every one of them is asked.
+  assert.deepEqual(calls, ['scsearch', 'ytmsearch', 'ytsearch']);
   assert.equal(result.info.title, 'YouTube Music result');
 });
 
-test('text searches use SoundCloud without requesting YouTube when it has a result', async () => {
+test('text searches race every source and SoundCloud still wins its result', async () => {
   const calls = [];
   const player = {
     async search(query) {
@@ -58,7 +59,7 @@ test('text searches use SoundCloud without requesting YouTube when it has a resu
 
   const result = await media.getTrack('unique soundcloud query 2026', { username: 'tester' }, player);
 
-  assert.deepEqual(calls, ['scsearch']);
+  assert.deepEqual(calls, ['scsearch', 'ytmsearch', 'ytsearch']);
   assert.equal(result.info.title, 'SoundCloud result');
 });
 
@@ -85,7 +86,7 @@ test('autoplay searches SoundCloud first and excludes previously played tracks',
     player
   );
 
-  assert.deepEqual(calls, ['scsearch']);
+  assert.deepEqual(calls, ['scsearch', 'ytmsearch', 'ytsearch']);
   assert.equal(next.info.title, 'New related track');
 });
 

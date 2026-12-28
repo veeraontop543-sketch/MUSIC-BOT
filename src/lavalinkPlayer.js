@@ -233,6 +233,45 @@ class GuildPlayer {
     if (this.lavalinkPlayer) await this.lavalinkPlayer.setVolume(this._volume);
     return this._volume;
   }
+
+  async shuffle() {
+    const size = this.lavalinkPlayer?.queue.tracks.length || 0;
+    if (!size) return 0;
+    await this.lavalinkPlayer.queue.shuffle();
+    this.onUpdate(this);
+    return size;
+  }
+
+  async removeAt(position) {
+    const tracks = this.lavalinkPlayer?.queue.tracks || [];
+    const index = position - 1;
+    if (index < 0 || index >= tracks.length) throw new Error(`No track at position ${position}.`);
+    const removed = await this.lavalinkPlayer.queue.splice(index, 1);
+    this.onUpdate(this);
+    const track = Array.isArray(removed) ? removed[0] : removed;
+    return track?.info?.title || 'Track';
+  }
+
+  async clearQueue() {
+    const size = this.lavalinkPlayer?.queue.tracks.length || 0;
+    if (size) await this.lavalinkPlayer.queue.splice(0, size);
+    this.onUpdate(this);
+    return size;
+  }
+
+  async seek(seconds) {
+    if (!this.lavalinkPlayer?.queue.current) throw new Error('Nothing is playing.');
+    const duration = Number(this.lavalinkPlayer.queue.current.info.duration) / 1000;
+    if (this.lavalinkPlayer.queue.current.info.isStream) throw new Error('Live streams cannot be seeked.');
+    if (seconds < 0 || (duration && seconds > duration)) throw new Error(`Pick a time between 0 and ${formatClock(duration)}.`);
+    await this.lavalinkPlayer.seek(seconds * 1000);
+    return seconds;
+  }
+}
+
+function formatClock(sec) {
+  const m = Math.floor(sec / 60), s = Math.floor(sec % 60);
+  return `${m}:${String(s).padStart(2, '0')}`;
 }
 
 module.exports = { GuildPlayer };

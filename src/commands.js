@@ -16,6 +16,12 @@ module.exports = [
     .addIntegerOption(o => o.setName('percent').setDescription('Volume percent').setMinValue(0).setMaxValue(100).setRequired(true)),
   command('nowplaying', 'Show current track'),
   command('loop', 'Toggle current track loop'),
+  command('shuffle', 'Shuffle the upcoming queue'),
+  command('remove', 'Remove a song from the queue by its position')
+    .addIntegerOption(o => o.setName('position').setDescription('Queue position shown in !queue').setMinValue(1).setRequired(true)),
+  command('clear', 'Clear the upcoming queue but keep the current song'),
+  command('seek', 'Jump to a time in the current song (90 or 1:30)')
+    .addStringOption(o => o.setName('time').setDescription('Seconds or mm:ss').setRequired(true)),
   command('help', 'Show commands'),
   command('ping', 'Show the bot delay'),
   command('join', 'Join your voice channel'),
