@@ -1,6 +1,6 @@
 require('dotenv').config();
 const {
-  Client, GatewayIntentBits, PresenceUpdateStatus, Events, MessageFlags,
+  Client, GatewayIntentBits, PresenceUpdateStatus, Events, MessageFlags, ActivityType,
   PermissionFlagsBits, EmbedBuilder, ButtonBuilder, ButtonStyle, ActionRowBuilder,
   AttachmentBuilder, REST, Routes
 } = require('discord.js');
@@ -802,6 +802,7 @@ async function onReady() {
   console.log(`✅ Logged in as ${client.user.tag}`);
   client.user.setPresence({ status: PresenceUpdateStatus.Online });
   try {
+    await client.user.setActivity('/play', { name: '/play', type: ActivityType.Listening });
     await client.lavalink.init(client.user);
   } catch (err) {
     console.error('[lavalink] Could not initialize the audio node:', err.message);
