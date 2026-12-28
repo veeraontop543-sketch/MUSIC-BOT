@@ -83,27 +83,39 @@ function friendlyDuration(sec) {
   return m ? `${m}m ${s}s` : `${s}s`;
 }
 
+// Swap any value with a custom emoji ID like '<:name:123456789>' later.
+const PANEL_EMOJI = {
+  down: '🔉',
+  back: '⏮️',
+  pause: '⏸️',
+  skip: '⏭️',
+  up: '🔊',
+  shuffle: '🔀',
+  loop: '🔁',
+  stop: '⏹️',
+  autoplay: '📻',
+  playlist: '🎶'
+};
+
 function buttons() {
-  const button = (id, label, emoji, style = ButtonStyle.Secondary) =>
-    new ButtonBuilder().setCustomId(id).setLabel(label).setEmoji(emoji).setStyle(style);
+  const button = (id, label, emoji) =>
+    new ButtonBuilder().setCustomId(id).setLabel(label).setEmoji(emoji).setStyle(ButtonStyle.Secondary);
   return [
     new ActionRowBuilder().addComponents(
-      button('m_down', 'Down', '🔉'),
-      button('m_back', 'Back', '⏮️'),
-      button('m_toggle', 'Pause', '⏸️', ButtonStyle.Primary),
-      button('m_skip', 'Skip', '⏭️', ButtonStyle.Primary)
+      button('m_down', 'Down', PANEL_EMOJI.down),
+      button('m_back', 'Back', PANEL_EMOJI.back),
+      button('m_toggle', 'Pause', PANEL_EMOJI.pause),
+      button('m_skip', 'Skip', PANEL_EMOJI.skip),
+      button('m_up', 'Up', PANEL_EMOJI.up)
     ),
     new ActionRowBuilder().addComponents(
-      button('m_up', 'Up', '🔊')
+      button('m_shuffle', 'Shuffle', PANEL_EMOJI.shuffle),
+      button('m_loop', 'Loop', PANEL_EMOJI.loop),
+      button('m_stop', 'Stop', PANEL_EMOJI.stop)
     ),
     new ActionRowBuilder().addComponents(
-      button('m_shuffle', 'Shuffle', '🔀'),
-      button('m_loop', 'Loop', '🔁'),
-      button('m_stop', 'Stop', '⏹️', ButtonStyle.Danger)
-    ),
-    new ActionRowBuilder().addComponents(
-      button('m_autoplay', 'AutoPlay', '▶️'),
-      button('m_playlist', 'Playlist', '🎶')
+      button('m_autoplay', 'AutoPlay', PANEL_EMOJI.autoplay),
+      button('m_playlist', 'Playlist', PANEL_EMOJI.playlist)
     )
   ];
 }
