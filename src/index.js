@@ -12,6 +12,8 @@ const { GuildPlayer } = require('./lavalinkPlayer');
 const commands = require('./commands');
 const store = require('./store');
 const images = require('./images');
+const filters = require('./filters');
+const playlists = require('./playlists');
 
 const TOKEN = process.env.DISCORD_TOKEN?.trim();
 const DEFAULT_PREFIX = process.env.PREFIX?.trim() || '/';
@@ -51,8 +53,12 @@ function formatDuration(sec) {
 // Square brackets in a title would break the link.
 const clean = text => String(text).replace(/\[/g, '(').replace(/\]/g, ')').slice(0, 200);
 
-function embed(song, status, gifName, positionSec) {
-  const e = new EmbedBuilder().setColor(0x5865F2).setTitle('MUSIC PANEL');
+// Colors picked with /embedcolor and /emojicolor.
+const accent = guildId => store.get(guildId).embedColor ?? 0x5865F2;
+const accent2 = guildId => store.get(guildId).emojiColor ?? accent(guildId);
+
+function embed(song, status, gifName, positionSec, color = 0x5865F2) {
+  const e = new EmbedBuilder().setColor(color).setTitle('MUSIC PANEL');
   if (song) {
     e.setDescription(`🔍 [${clean(song.title)}](${song.url})`);
     e.addFields(
@@ -111,7 +117,7 @@ function playerMessage(player, status, canAttach = true) {
   const name = canAttach && player.gif ? 'player.gif' : null;
   const positionSec = (player.lavalinkPlayer?.position || 0) / 1000;
   return {
-    embeds: [embed(player.current, status, name, positionSec)],
+    embeds: [embed(player.current, status, name, positionSec, accent(player.guildId))],
     components: buttons(),
     files: name ? [new AttachmentBuilder(player.gif, { name })] : []
   };
@@ -120,14 +126,28 @@ function playerMessage(player, status, canAttach = true) {
 // Creates or edits the player message. Updates run one at a time to avoid duplicates.
 function updatePanel(player) {
   player.panelJob = (player.panelJob || Promise.resolve()).then(async () => {
-    const channel = player.textChannel;
+    const settings = store.get(player.guildId);
+    const stored = settings.channel && client.channels.cache.get(settings.channel);
+    const channel = stored || player.textChannel;
     if (!channel) return;
     const canAttach = channel.permissionsFor?.(client.user)?.has(PermissionFlagsBits.AttachFiles) ?? true;
     const payload = playerMessage(player, undefined, canAttach);
-    if (player.panel?.channelId === channel.id) {
+    // Panel moved to another channel (/setchannel): drop the old message.
+    if (player.panel && player.panel.channelId !== channel.id) {
+      try { await player.panel.delete(); } catch {}
+      player.panel = null;
+    }
+    const sameSong = player.panelSong === player.current;
+    if (player.panel?.channelId === channel.id && (!settings.announce || sameSong)) {
       try { await player.panel.edit({ ...payload, attachments: [] }); return; } catch { player.panel = null; }
     }
+    // /announce deletes the old panel and posts a fresh one on every song change.
+    if (settings.announce && player.panel) {
+      try { await player.panel.delete(); } catch {}
+      player.panel = null;
+    }
     player.panel = await channel.send(payload);
+    player.panelSong = player.current;
   }).catch(err => console.warn('[panel] Could not update the player message:', err.message));
   return player.panelJob;
 }
@@ -150,6 +170,7 @@ function getPlayer(guildId) {
       }
     });
     player.autoplay = store.get(guildId).autoplay !== false;
+    player._volume = store.get(guildId).defaultVolume ?? 100;
     players.set(guildId, player);
   }
   return players.get(guildId);
@@ -197,7 +218,7 @@ async function control(player, action) {
     const upcoming = player.queue.slice(0, 15).map((t, n) => `${n + 1}. **${clean(t.title)}**`).join('\n') || 'Queue empty.';
     const now = player.current ? `Now playing: **${clean(player.current.title)}**\n\n` : '';
     return {
-      embeds: [new EmbedBuilder().setColor(0x5865F2).setTitle('🎶 Playlist').setDescription((now + upcoming).slice(0, 4000))]
+      embeds: [new EmbedBuilder().setColor(accent2(player.guildId)).setTitle('🎶 Playlist').setDescription((now + upcoming).slice(0, 4000))]
     };
   }
   return 'Unknown action.';
@@ -214,9 +235,56 @@ function voiceFor(ctx) {
   return voice;
 }
 
-const ADMIN = new Set(['247', 'leave', 'setprefix', 'serveravatar', 'serverbanner', 'resetprofile', 'addgif', 'cleargifs']);
-const HELP = ['play', 'pause', 'resume', 'skip', 'stop', 'queue', 'shuffle', 'remove', 'clear', 'seek', 'volume', 'nowplaying', 'loop', 'ping', 'join', 'leave',
-  '247', 'autoplay', 'setprefix', 'serveravatar', 'serverbanner', 'resetprofile', 'addgif', 'cleargifs'];
+const ADMIN = new Set(['247', 'leave', 'setprefix', 'addgif', 'cleargifs', 'setchannel', 'removesetchannel',
+  'defaultvolume', 'adddj', 'toggledj', 'announce']);
+const HELP = commands.map(c => c.name);
+const FILTERS = new Set(['8d', 'bassboost', 'bass', 'chipmunk', 'treblebass', 'karaoke', 'slowmo', 'pop',
+  'equalizer', 'nightcore', 'speed', 'radio', 'soft', 'earrape', 'clearfilter']);
+const NODE_REQUIRED = new Set(['play', 'firstplay', 'spotify', 'join', '247',
+  'pl-play', 'pl-playshuffle', 'fv-play', 'gb-play', 'gb-playshuffle']);
+const DJ_CONTROL = new Set(['play', 'firstplay', 'spotify', 'pause', 'resume', 'skip', 'previous', 'stop',
+  'clearqueue', 'clear', 'remove', 'seek', 'skipto', 'forward', 'backward', 'volume', 'loop', 'shuffle',
+  'pl-play', 'pl-playshuffle', 'fv-play', 'gb-play', 'gb-playshuffle', ...FILTERS]);
+
+// DJ mode: only the DJ role (or Manage Server) may touch the player.
+function djAllowed(ctx) {
+  if (!DJ_CONTROL.has(ctx.name)) return true;
+  const settings = store.get(ctx.guildId);
+  if (!settings.djEnabled || !settings.djRole) return true;
+  if (ctx.member?.permissions?.has(PermissionFlagsBits.ManageGuild)) return true;
+  return Boolean(ctx.member?.roles?.cache?.has(settings.djRole));
+}
+
+function parseColor(value, field) {
+  const match = String(value || '').trim().match(/^#?([0-9a-f]{6})$/i);
+  if (!match) throw new Error(`Give a 6-digit hex color for ${field}, like #5865F2.`);
+  return parseInt(match[1], 16);
+}
+
+function listEmbed(title, names, guildId) {
+  const desc = names.length
+    ? names.map((n, i) => `${i + 1}. **${clean(n)}**`).join('\n').slice(0, 3900)
+    : 'Nothing here yet.';
+  return { embeds: [new EmbedBuilder().setColor(accent2(guildId)).setTitle(title).setDescription(desc)] };
+}
+
+// Enqueues every stored track (playlists/favorites/global) and starts playback.
+async function playTrackList(ctx, player, tracks, shuffle = false) {
+  if (!tracks?.length) throw new Error('That playlist is empty.');
+  const voice = voiceFor(ctx);
+  await ctx.defer();
+  await player.connect(voice, ctx.channel.id);
+  player.textChannel = ctx.channel;
+  let list = tracks.map(t => ({
+    ...t,
+    userData: { ...(t.userData || {}), requesterName: ctx.user.username, requesterId: ctx.user.id }
+  }));
+  if (shuffle) list = [...list].sort(() => Math.random() - 0.5);
+  for (const track of list) await player.lavalinkPlayer.queue.add(track);
+  if (!player.lavalinkPlayer.playing && !player.lavalinkPlayer.paused) await player.lavalinkPlayer.play();
+  player.onUpdate(player);
+  return `Added ${list.length} tracks from the playlist.`;
+}
 
 // One handler for slash commands and prefix commands.
 async function run(ctx) {
@@ -224,17 +292,19 @@ async function run(ctx) {
   if (ADMIN.has(name) && !ctx.member.permissions.has(PermissionFlagsBits.ManageGuild)) {
     return ctx.reply('You need the Manage Server permission for that.');
   }
-  if (['play', 'join', '247'].includes(name) && !client.lavalink.useable) {
+  if (!djAllowed(ctx)) return ctx.reply('Only the DJ role can control the player right now.');
+  if (NODE_REQUIRED.has(name) && !client.lavalink.useable) {
     return ctx.reply('The music node is offline. Check the Lavalink host settings, then try again.');
   }
   const player = getPlayer(guildId);
+  if (FILTERS.has(name)) return ctx.reply(await filters.apply(player, name));
   const prefix = store.get(guildId).prefix || DEFAULT_PREFIX;
   switch (name) {
     case 'help':
       return ctx.reply(`Slash or \`${prefix}\` commands: ${HELP.map(c => `\`${c}\``).join(' ')}`);
     case 'ping':
       return ctx.reply(`🏓 Pong! Gateway: ${client.ws.ping < 0 ? 'measuring' : `${Math.round(client.ws.ping)} ms`} • Response: ${Date.now() - ctx.createdTimestamp} ms`);
-    case 'play': {
+    case 'play': case 'spotify': {
       const voice = voiceFor(ctx);
       if (!ctx.query) return ctx.reply('Type a song name or link.');
       await ctx.defer();
@@ -246,6 +316,22 @@ async function run(ctx) {
       const position = player.queue.length || 1;
       const line = `🎵 **Song Added to Queue #${position}**\n[${clean(track.info.title)}](${track.info.uri || ''}) \`${friendlyDuration(track.info.duration / 1000)}\``;
       return ctx.reply(waiting ? line : `🎵 **Now playing**\n[${clean(track.info.title)}](${track.info.uri || ''}) \`${friendlyDuration(track.info.duration / 1000)}\``, true);
+    }
+    case 'firstplay': {
+      const voice = voiceFor(ctx);
+      if (!ctx.query) return ctx.reply('Type a song name or link.');
+      await ctx.defer();
+      await player.connect(voice, ctx.channel.id);
+      player.textChannel = ctx.channel;
+      const track = await media.getTrack(ctx.query, ctx.user, player.lavalinkPlayer);
+      const title = `[${clean(track.info.title)}](${track.info.uri || ''}) \`${friendlyDuration(track.info.duration / 1000)}\``;
+      if (player.lavalinkPlayer?.queue?.current) {
+        await player.lavalinkPlayer.queue.add(track, 0);
+        player.onUpdate(player);
+        return ctx.reply(`⏩ **Playing next**\n${title}`, true);
+      }
+      await player.enqueue(track);
+      return ctx.reply(`🎵 **Now playing**\n${title}`, true);
     }
     case 'join': {
       const voice = voiceFor(ctx);
@@ -281,19 +367,6 @@ async function run(ctx) {
       store.set(guildId, { prefix: value });
       return ctx.reply(`Prefix is now \`${value}\``);
     }
-    case 'serveravatar':
-    case 'serverbanner': {
-      if (!ctx.attachment) return ctx.reply('Attach an image to the command.');
-      await ctx.defer();
-      const field = name === 'serveravatar' ? 'avatar' : 'banner';
-      await images.setServerImage(client, guildId, field, ctx.attachment);
-      return ctx.reply(`Server ${field} changed. The main profile is unchanged.`);
-    }
-    case 'resetprofile':
-      await ctx.defer();
-      await images.setServerImage(client, guildId, 'avatar', null);
-      await images.setServerImage(client, guildId, 'banner', null);
-      return ctx.reply('This server now shows the main avatar and banner.');
     case 'addgif': {
       await ctx.defer();
       const count = await images.addGif(guildId, ctx.attachment);
@@ -312,7 +385,7 @@ async function run(ctx) {
     case 'queue': {
       const upcoming = player.queue.slice(0, 15).map((t, n) => `${n + 1}. **${clean(t.title)}**`).join('\n') || 'Queue empty.';
       const now = player.current ? `Now playing: **${clean(player.current.title)}**\n\n` : '';
-      return ctx.send({ embeds: [new EmbedBuilder().setColor(0x5865F2).setTitle('🎶 Playlist').setDescription((now + upcoming).slice(0, 4000))] });
+      return ctx.send({ embeds: [new EmbedBuilder().setColor(accent2(guildId)).setTitle('🎶 Playlist').setDescription((now + upcoming).slice(0, 4000))] });
     }
     case 'shuffle': {
       const size = await player.shuffle();
@@ -325,7 +398,7 @@ async function run(ctx) {
       const title = await player.removeAt(position);
       return ctx.reply(`Removed **${clean(title)}** from the queue.`);
     }
-    case 'clear': {
+    case 'clear': case 'clearqueue': {
       const size = await player.clearQueue();
       return ctx.reply(size ? `Cleared ${size} upcoming tracks.` : 'Queue is already empty.');
     }
@@ -339,6 +412,231 @@ async function run(ctx) {
       await player.seek(seconds);
       return ctx.reply(`Seeked to ${formatDuration(seconds)}.`);
     }
+    case 'previous': {
+      const hist = player.history;
+      const prev = hist[hist.length - 2] || hist[hist.length - 1];
+      if (!prev) return ctx.reply('No previous song found.');
+      if (!player.lavalinkPlayer) return ctx.reply('Join a voice channel first.');
+      await ctx.defer();
+      const track = await media.getTrack(prev.url || prev.title, ctx.user, player.lavalinkPlayer);
+      if (player.lavalinkPlayer.queue.current) {
+        await player.lavalinkPlayer.queue.add(track, 0);
+        await player.skip();
+      } else {
+        await player.enqueue(track);
+      }
+      return ctx.reply(`⏮️ Playing **${clean(track.info.title)}**`, true);
+    }
+    case 'skipto': {
+      const pos = Number(ctx.query);
+      const tracks = player.lavalinkPlayer?.queue?.tracks || [];
+      if (!Number.isInteger(pos) || pos < 1 || pos > tracks.length) {
+        return ctx.reply(`Pick a position between 1 and ${tracks.length || 1}.`);
+      }
+      if (pos > 1) await player.lavalinkPlayer.queue.splice(0, pos - 1);
+      const ok = await player.skip();
+      return ctx.reply(ok ? `Jumped to position ${pos}.` : 'Nothing is playing.', true);
+    }
+    case 'forward': case 'backward': {
+      const lava = player.lavalinkPlayer;
+      if (!lava?.queue?.current) return ctx.reply('Nothing is playing.');
+      const delta = (name === 'forward' ? 10 : -10) * 1000;
+      const target = Math.max(0, Math.min(Number(lava.queue.current.info.duration) || 0, (lava.position || 0) + delta));
+      await player.seek(target / 1000);
+      return ctx.reply(`${name === 'forward' ? 'Forwarded' : 'Went back'} 10 seconds.`, true);
+    }
+    case 'lyrics': {
+      if (!player.current) return ctx.reply('Nothing is playing.');
+      await ctx.defer();
+      const t = player.current;
+      let data = null;
+      try {
+        const res = await fetch(`https://lrclib.net/api/get?track_name=${encodeURIComponent(t.title)}&artist_name=${encodeURIComponent(t.artist)}`);
+        if (res.ok) data = await res.json();
+      } catch {}
+      if (!data) {
+        try {
+          const res = await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(`${t.title} ${t.artist}`)}&limit=1`);
+          if (res.ok) data = (await res.json())[0] || null;
+        } catch {}
+      }
+      const lyrics = data?.syncedLyrics || data?.plainLyrics;
+      if (!lyrics) return ctx.reply('No lyrics found for this song.');
+      return ctx.reply(`**${clean(t.title)}** — ${clean(t.artist)}\n\n${lyrics}`.slice(0, 1900));
+    }
+    case 'announce': {
+      const on = !store.get(guildId).announce;
+      store.set(guildId, { announce: on });
+      player.panelSong = undefined;
+      return ctx.reply(`Auto-reposting the music panel is ${on ? 'ON' : 'OFF'}.`);
+    }
+    case 'defaultvolume': {
+      const percent = Number(ctx.query);
+      if (!ctx.query || !Number.isInteger(percent) || percent < 0 || percent > 100) {
+        return ctx.reply('Volume must be a number from 0 to 100.');
+      }
+      store.set(guildId, { defaultVolume: percent });
+      player._volume = percent;
+      if (player.lavalinkPlayer) await player.setVolume(percent);
+      return ctx.reply(`Default volume set to ${percent}%.`);
+    }
+    case 'setchannel': {
+      const target = ctx.query
+        ? await client.channels.fetch(String(ctx.query).replace(/[<#>]/g, '')).catch(() => null)
+        : ctx.channel;
+      if (!target?.isTextBased?.()) return ctx.reply('Pick a text channel.');
+      store.set(guildId, { channel: target.id });
+      return ctx.reply(`Music panel will now post in ${target}.`);
+    }
+    case 'removesetchannel':
+      store.set(guildId, { channel: null });
+      return ctx.reply('Default panel channel removed.');
+    case 'emojicolor': case 'embedcolor': {
+      const hex = parseColor(ctx.query, name);
+      store.set(guildId, { [name === 'embedcolor' ? 'embedColor' : 'emojiColor']: hex });
+      return ctx.reply(`${name === 'embedcolor' ? 'Embed' : 'Emoji'} color set to \`#${hex.toString(16).padStart(6, '0')}\`.`);
+    }
+    case 'language': {
+      const code = String(ctx.query || '').toLowerCase().trim();
+      if (!/^[a-z]{2,5}(-[a-z]{2,5})?$/.test(code)) return ctx.reply('Give a code like `en`, `hi`, `es`.');
+      store.set(guildId, { language: code });
+      const ack = {
+        en: 'Language set to English.', hi: 'भाषा बदल दी गई।', es: 'Idioma cambiado.',
+        fr: 'Langue modifiée.', de: 'Sprache geändert.', ja: '言語を変更しました。',
+        pt: 'Idioma alterado.', ru: 'Язык изменён.', ko: '언어가 변경되었습니다.', zh: '语言已更改。'
+      }[code] || `Language set to \`${code}\`.`;
+      return ctx.reply(ack);
+    }
+    case 'adddj': {
+      const roleId = String(ctx.query || '').replace(/[<@&>]/g, '');
+      if (!/^\d{15,21}$/.test(roleId)) return ctx.reply('Mention a role: `/adddj @DJ`.');
+      store.set(guildId, { djRole: roleId, djEnabled: true });
+      return ctx.reply(`DJ role set to <@&${roleId}>. DJ mode is ON.`);
+    }
+    case 'toggledj': {
+      const on = !store.get(guildId).djEnabled;
+      store.set(guildId, { djEnabled: on });
+      return ctx.reply(`DJ mode is ${on ? 'ON' : 'OFF'}.`);
+    }
+    case 'server-profile': {
+      const g = ctx.guild;
+      const embed = new EmbedBuilder().setColor(accent(guildId)).setTitle(g.name)
+        .setThumbnail(g.iconURL({ size: 256 }))
+        .addFields(
+          { name: '👑 Owner', value: `<@${g.ownerId}>`, inline: true },
+          { name: '👥 Members', value: String(g.memberCount), inline: true },
+          { name: '💬 Channels', value: String(g.channels.cache.size), inline: true },
+          { name: '📅 Created', value: `<t:${Math.floor(g.createdTimestamp / 1000)}:R>`, inline: true },
+          { name: '💎 Boosts', value: String(g.premiumSubscriptionCount || 0), inline: true },
+          { name: '🆔 ID', value: g.id, inline: true }
+        );
+      return ctx.send({ embeds: [embed] });
+    }
+    case 'invite':
+      return ctx.reply(`Invite me:\nhttps://discord.com/oauth2/authorize?client_id=${client.user.id}&permissions=3229696&scope=bot%20applications.commands`);
+    case 'support':
+      return ctx.reply(process.env.SUPPORT_URL
+        ? `Support server: ${process.env.SUPPORT_URL}`
+        : 'No support link is set yet. Add SUPPORT_URL to show one.');
+    case 'vote':
+      return ctx.reply(`Vote for me here:\nhttps://top.gg/bot/${client.user.id}/vote`);
+    case 'checkvote': {
+      const token = process.env.TOPGG_TOKEN;
+      if (!token) return ctx.reply('Vote checking needs a TOPGG_TOKEN setting.');
+      await ctx.defer();
+      const res = await fetch(`https://top.gg/api/bots/${client.user.id}/check?userId=${ctx.user.id}`, { headers: { Authorization: token } });
+      if (!res.ok) throw new Error(`top.gg answered ${res.status}`);
+      const data = await res.json();
+      return ctx.reply(data.voted ? 'You have voted. Thank you!' : 'You have not voted yet.');
+    }
+    // ── Saved playlists ──
+    case 'pl-create':
+      return ctx.reply(`Playlist **${playlists.saved.create(guildId, ctx.user.id, ctx.query)}** created.`);
+    case 'pl-delete':
+      return ctx.reply(`Deleted **${playlists.saved.remove(guildId, ctx.user.id, ctx.query)}**.`);
+    case 'pl-list':
+      return ctx.send(listEmbed('📚 Your playlists', playlists.saved.names(guildId, ctx.user.id), guildId));
+    case 'pl-info': {
+      const list = playlists.saved.get(guildId, ctx.user.id, ctx.query);
+      if (!list) throw new Error(`You have no playlist called **${ctx.query}**.`);
+      const body = list.slice(0, 15).map((t, i) => `${i + 1}. **${clean(t.info?.title || 'Track')}**`).join('\n');
+      const more = list.length > 15 ? `\n...and ${list.length - 15} more` : '';
+      return ctx.send({ embeds: [new EmbedBuilder().setColor(accent2(guildId))
+        .setTitle(`📄 ${ctx.query} — ${list.length} tracks`)
+        .setDescription(((body || 'Empty playlist.') + more).slice(0, 3900))] });
+    }
+    case 'pl-play':
+      return ctx.reply(await playTrackList(ctx, player, playlists.saved.get(guildId, ctx.user.id, ctx.query)));
+    case 'pl-playshuffle':
+      return ctx.reply(await playTrackList(ctx, player, playlists.saved.get(guildId, ctx.user.id, ctx.query), true));
+    case 'pl-savecurrent': {
+      const current = player.lavalinkPlayer?.queue?.current;
+      if (!current) return ctx.reply('Nothing is playing.');
+      const total = playlists.saved.add(guildId, ctx.user.id, ctx.query, [current]);
+      return ctx.reply(`Saved **${clean(current.info.title)}** → **${ctx.query}** (${total} tracks).`);
+    }
+    case 'pl-savequeue': {
+      const tracks = [player.lavalinkPlayer?.queue?.current, ...(player.lavalinkPlayer?.queue?.tracks || [])].filter(Boolean);
+      if (!tracks.length) return ctx.reply('Nothing is playing.');
+      const total = playlists.saved.add(guildId, ctx.user.id, ctx.query, tracks);
+      return ctx.reply(`Saved ${tracks.length} tracks → **${ctx.query}** (${total} total).`);
+    }
+    case 'pl-removetrack': {
+      const parts = String(ctx.query || '').trim().split(/\s+/);
+      const listName = ctx.opts?.name ?? parts[0];
+      const pos = Number(ctx.opts?.position ?? parts[1]);
+      const res = playlists.saved.removeAt(guildId, ctx.user.id, listName, pos);
+      return ctx.reply(`Removed **${clean(res.title)}** from **${res.name}** (${res.total} left).`);
+    }
+    case 'pl-removedupe': {
+      const res = playlists.saved.dedupe(guildId, ctx.user.id, ctx.query);
+      return ctx.reply(`Removed ${res.removed} duplicates from **${res.name}** (${res.total} left).`);
+    }
+    // ── Favorites ──
+    case 'fv-create':
+      playlists.favorite.create(guildId, ctx.user.id);
+      return ctx.reply('Favorite playlist created. Use `/fv-save` to add songs.');
+    case 'fv-delete':
+      playlists.favorite.remove(guildId, ctx.user.id);
+      return ctx.reply('Favorite playlist deleted.');
+    case 'fv-info': {
+      const list = playlists.favorite.get(guildId, ctx.user.id);
+      if (!list) throw new Error('You have no favorite playlist yet. Use `/fv-create`.');
+      const body = list.slice(0, 15).map((t, i) => `${i + 1}. **${clean(t.info?.title || 'Track')}**`).join('\n');
+      const more = list.length > 15 ? `\n...and ${list.length - 15} more` : '';
+      return ctx.send({ embeds: [new EmbedBuilder().setColor(accent2(guildId))
+        .setTitle(`❤️ Favorites — ${list.length} tracks`)
+        .setDescription(((body || 'Empty playlist.') + more).slice(0, 3900))] });
+    }
+    case 'fv-play':
+      return ctx.reply(await playTrackList(ctx, player, playlists.favorite.get(guildId, ctx.user.id)));
+    case 'fv-save': {
+      const current = player.lavalinkPlayer?.queue?.current;
+      if (!current) return ctx.reply('Nothing is playing.');
+      const total = playlists.favorite.add(guildId, ctx.user.id, [current]);
+      return ctx.reply(`Saved **${clean(current.info.title)}** to favorites (${total}).`);
+    }
+    case 'fv-removeduplicate': {
+      const res = playlists.favorite.dedupe(guildId, ctx.user.id);
+      return ctx.reply(`Removed ${res.removed} duplicates from favorites (${res.total} left).`);
+    }
+    // ── Server-global playlists ──
+    case 'gb-create':
+      return ctx.reply(`Global playlist **${playlists.global.create(guildId, ctx.query)}** created.`);
+    case 'gb-delete':
+      return ctx.reply(`Deleted **${playlists.global.remove(guildId, ctx.query)}**.`);
+    case 'gb-all':
+      return ctx.send(listEmbed('🌐 Global playlists', playlists.global.names(guildId), guildId));
+    case 'gb-save': {
+      const tracks = [player.lavalinkPlayer?.queue?.current, ...(player.lavalinkPlayer?.queue?.tracks || [])].filter(Boolean);
+      if (!tracks.length) return ctx.reply('Nothing is playing.');
+      const total = playlists.global.add(guildId, ctx.query, tracks);
+      return ctx.reply(`Saved ${tracks.length} tracks → **${ctx.query}** (${total} total).`);
+    }
+    case 'gb-play':
+      return ctx.reply(await playTrackList(ctx, player, playlists.global.get(guildId, ctx.query)));
+    case 'gb-playshuffle':
+      return ctx.reply(await playTrackList(ctx, player, playlists.global.get(guildId, ctx.query), true));
     case 'nowplaying':
       return ctx.send(playerMessage(player, player.current ? 'Now playing' : 'Nothing playing'));
     case 'pause': case 'resume': case 'skip': case 'stop': case 'loop':
@@ -349,7 +647,9 @@ async function run(ctx) {
 function slashContext(i) {
   const option = i.options.data[0];
   const reply = (content, isPublic) => {
-    const payload = { content, allowedMentions: { parse: [] } };
+    const payload = (content && typeof content === 'object')
+      ? { ...content, allowedMentions: { parse: [] } }
+      : { content, allowedMentions: { parse: [] } };
     if (i.deferred || i.replied) return i.editReply(payload);
     return i.reply(isPublic ? payload : { ...payload, flags: PRIVATE });
   };
@@ -357,6 +657,7 @@ function slashContext(i) {
     name: i.commandName, guildId: i.guildId, guild: i.guild, member: i.member, channel: i.channel, user: i.user,
     createdTimestamp: i.createdTimestamp,
     query: option && !option.attachment ? String(option.value).trim() : '',
+    opts: Object.fromEntries(i.options.data.filter(o => !o.attachment && o.value !== undefined).map(o => [o.name, String(o.value)])),
     attachment: i.options.data.find(o => o.attachment)?.attachment,
     reply,
     send: payload => i.reply(payload),
@@ -388,13 +689,16 @@ async function onMessage(message) {
 }
 
 async function runMessage(message, name, query) {
-  const reply = content => message.reply({ content, allowedMentions: { parse: [] } });
+  const reply = payload => (typeof payload === 'string'
+    ? message.reply({ content: payload, allowedMentions: { parse: [] } })
+    : message.reply(payload));
   try {
     await run({
       name, query, guildId: message.guildId, guild: message.guild, channel: message.channel, user: message.author,
       member: message.member || await message.guild.members.fetch(message.author.id),
       createdTimestamp: message.createdTimestamp,
       attachment: message.attachments.first(),
+      opts: null,
       reply,
       send: payload => message.reply(payload),
       defer: () => message.channel.sendTyping?.().catch(() => {})
