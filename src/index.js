@@ -502,6 +502,16 @@ async function onReady() {
   } catch (err) {
     console.error('[startup] Could not register global slash commands. Check the bot token and application command access:', err.message);
   }
+  // Old deployments registered guild-level copies; they render as every command twice.
+  const rest = new REST({ version: '10' }).setToken(TOKEN);
+  for (const guild of client.guilds.cache.values()) {
+    try {
+      await rest.put(Routes.applicationGuildCommands(client.user.id, guild.id), { body: [] });
+    } catch (err) {
+      console.warn(`[startup] Could not clear guild commands for ${guild.name}:`, err.message);
+    }
+  }
+  console.log('[startup] Stale guild command sets cleared.');
   await keepConnected();
   setInterval(() => keepConnected().catch(err => console.warn('[247]', err.message)), 30_000).unref();
 }
