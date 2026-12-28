@@ -83,43 +83,41 @@ function friendlyDuration(sec) {
   return m ? `${m}m ${s}s` : `${s}s`;
 }
 
-// Custom blue player icons, uploaded as Discord application emojis.
-const E = {
-  voldown: '<:voldown:1587160333301194782>',
-  volup: '<:volup:1587160335717236757>',
+// Custom blue player icons (Discord application emojis).
+const PANEL_EMOJI = {
+  down: '<:voldown:1587160333301194782>',
   back: '<:back:1587160304960413923>',
   pause: '<:pause:1587160310299623554>',
   resume: '<:resume:1587160320257040437>',
   skip: '<:skip:1587160325050998966>',
-  stop: '<:stop:1587160327437426728>',
+  up: '<:volup:1587160335717236757>',
   shuffle: '<:shuffle:1587160322685542450>',
   loop: '<:loop:1587160307737038929>',
+  stop: '<:stop:1587160327437426728>',
   autoplay: '<:autoplay:1587160302909132921>',
   playlist: '<:playlist:1587160312749101066>'
 };
 
 function buttons(player) {
   const paused = Boolean(player?.lavalinkPlayer?.paused);
-  const button = (id, label, emoji, style = ButtonStyle.Secondary) =>
-    new ButtonBuilder().setCustomId(id).setLabel(label).setEmoji(emoji).setStyle(style);
+  const button = (id, label, emoji) =>
+    new ButtonBuilder().setCustomId(id).setLabel(label).setEmoji(emoji).setStyle(ButtonStyle.Secondary);
   return [
     new ActionRowBuilder().addComponents(
-      button('m_down', 'Down', E.voldown),
-      button('m_back', 'Back', E.back),
-      button('m_toggle', paused ? 'Resume' : 'Pause', paused ? E.resume : E.pause, ButtonStyle.Primary),
-      button('m_skip', 'Skip', E.skip, ButtonStyle.Primary)
+      button('m_down', 'Down', PANEL_EMOJI.down),
+      button('m_back', 'Back', PANEL_EMOJI.back),
+      button('m_toggle', paused ? 'Resume' : 'Pause', paused ? PANEL_EMOJI.resume : PANEL_EMOJI.pause),
+      button('m_skip', 'Skip', PANEL_EMOJI.skip),
+      button('m_up', 'Up', PANEL_EMOJI.up)
     ),
     new ActionRowBuilder().addComponents(
-      button('m_up', 'Up', E.volup)
+      button('m_shuffle', 'Shuffle', PANEL_EMOJI.shuffle),
+      button('m_loop', 'Loop', PANEL_EMOJI.loop),
+      button('m_stop', 'Stop', PANEL_EMOJI.stop)
     ),
     new ActionRowBuilder().addComponents(
-      button('m_shuffle', 'Shuffle', E.shuffle),
-      button('m_loop', 'Loop', E.loop),
-      button('m_stop', 'Stop', E.stop, ButtonStyle.Danger)
-    ),
-    new ActionRowBuilder().addComponents(
-      button('m_autoplay', 'AutoPlay', E.autoplay),
-      button('m_playlist', 'Playlist', E.playlist)
+      button('m_autoplay', 'AutoPlay', PANEL_EMOJI.autoplay),
+      button('m_playlist', 'Playlist', PANEL_EMOJI.playlist)
     )
   ];
 }
