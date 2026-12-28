@@ -112,7 +112,7 @@ function playerMessage(player, status, canAttach = true) {
   const positionSec = (player.lavalinkPlayer?.position || 0) / 1000;
   return {
     embeds: [embed(player.current, status, name, positionSec)],
-    components: [buttons()],
+    components: buttons(),
     files: name ? [new AttachmentBuilder(player.gif, { name })] : []
   };
 }
