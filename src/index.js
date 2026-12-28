@@ -300,8 +300,16 @@ async function run(ctx) {
   if (FILTERS.has(name)) return ctx.reply(await filters.apply(player, name));
   const prefix = store.get(guildId).prefix || DEFAULT_PREFIX;
   switch (name) {
-    case 'help':
-      return ctx.reply(`Slash or \`${prefix}\` commands: ${HELP.map(c => `\`${c}\``).join(' ')}`);
+    case 'help': {
+      const app = client.user.id;
+      const quick = ['play', 'skip', 'stop', 'leave', 'join'].map(c => `</${c}:${app}>`).join(' ');
+      const start = new EmbedBuilder().setColor(accent()).setTitle('Listening to').setDescription('`/play`');
+      const cmds = new EmbedBuilder().setColor(accent()).setTitle('Commands').setDescription(quick);
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('help_all').setLabel('View All Commands').setStyle(ButtonStyle.Secondary)
+      );
+      return ctx.reply({ embeds: [start, cmds], components: [row] }, true);
+    }
     case 'ping':
       return ctx.reply(`🏓 Pong! Gateway: ${client.ws.ping < 0 ? 'measuring' : `${Math.round(client.ws.ping)} ms`} • Response: ${Date.now() - ctx.createdTimestamp} ms`);
     case 'play': case 'spotify': {
@@ -707,6 +715,10 @@ async function onInteraction(interaction) {
   if (!interaction.inGuild() || !(interaction.isChatInputCommand() || interaction.isButton())) return;
   try {
     if (interaction.isButton()) {
+      if (interaction.customId === 'help_all') {
+        const list = HELP.map(c => `/${c}`).join('  ');
+        return await interaction.reply({ flags: PRIVATE, content: `**All commands (${HELP.length})**\n${list}` });
+      }
       const result = await control(getPlayer(interaction.guildId), interaction.customId.replace('m_', ''));
       const payload = typeof result === 'string' ? { flags: PRIVATE, content: result } : { ...result, flags: PRIVATE };
       await interaction.reply(payload);
