@@ -116,4 +116,4 @@ module.exports = [
 
   // ── GIF management ───────────────────────────────────────
   command('cleargifs', 'Go back to the built-in player GIFs')
-].map(c => c.toJSON());
+].map(c => ({ ...c.toJSON(), contexts: [0, 1, 2] }));
