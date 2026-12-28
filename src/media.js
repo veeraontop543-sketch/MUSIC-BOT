@@ -152,7 +152,7 @@ async function getTrack(query, requester, player) {
   const key = query.trim();
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < REUSE_MS) {
-    return { ...hit.track, userData: { ...hit.track.userData, requesterName: requester.tag || requester.username } };
+    return { ...hit.track, userData: { ...hit.track.userData, requesterName: requester.tag || requester.username, requesterId: requester.id || hit.track.userData?.requesterId || null } };
   }
 
   const target = /^https?:\/\/open\.spotify\.com\//i.test(query)
@@ -164,7 +164,8 @@ async function getTrack(query, requester, player) {
   const track = result.tracks[0];
   track.userData = {
     ...track.userData,
-    requesterName: requester.tag || requester.username || 'Unknown'
+    requesterName: requester.tag || requester.username || 'Unknown',
+    requesterId: requester.id || null
   };
   if (cache.size >= 50) cache.delete(cache.keys().next().value);
   cache.set(key, { at: Date.now(), track: { ...track } });

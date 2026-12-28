@@ -56,7 +56,7 @@ function embed(song, status, gifName, positionSec) {
   if (song) {
     e.setDescription(`🔍 [${clean(song.title)}](${song.url})`);
     e.addFields(
-      { name: '👤 Requested By', value: song.requester || 'Unknown', inline: true },
+      { name: '👤 Requested By', value: song.requesterId ? `<@${song.requesterId}>` : String(song.requester || 'Unknown'), inline: true },
       { name: '⏱️ Music Duration', value: friendlyDuration(song.duration), inline: true },
       { name: '🎧 Music Author', value: String(song.artist || 'Unknown').slice(0, 100), inline: true }
     );
