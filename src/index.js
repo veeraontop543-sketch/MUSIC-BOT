@@ -302,13 +302,16 @@ async function run(ctx) {
   switch (name) {
     case 'help': {
       const app = client.user.id;
-      const quick = ['play', 'skip', 'stop', 'leave', 'join'].map(c => `</${c}:${app}>`).join(' ');
-      const start = new EmbedBuilder().setColor(accent()).setTitle('Listening to').setDescription('`/play`');
-      const cmds = new EmbedBuilder().setColor(accent()).setTitle('Commands').setDescription(quick);
+      const quick = ['play', 'skip', 'stop', 'leave', 'join'].map(c => `</${c}:${app}>`).join('  ');
+      const embed = new EmbedBuilder()
+        .setColor(accent())
+        .setTitle('Listening to')
+        .setDescription('`/play`')
+        .addFields({ name: 'Commands', value: quick, inline: false });
       const row = new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId('help_all').setLabel('View All Commands').setStyle(ButtonStyle.Secondary)
       );
-      return ctx.reply({ embeds: [start, cmds], components: [row] }, true);
+      return ctx.reply({ embeds: [embed], components: [row] }, true);
     }
     case 'ping':
       return ctx.reply(`🏓 Pong! Gateway: ${client.ws.ping < 0 ? 'measuring' : `${Math.round(client.ws.ping)} ms`} • Response: ${Date.now() - ctx.createdTimestamp} ms`);
@@ -716,8 +719,9 @@ async function onInteraction(interaction) {
   try {
     if (interaction.isButton()) {
       if (interaction.customId === 'help_all') {
-        const list = HELP.map(c => `/${c}`).join('  ');
-        return await interaction.reply({ flags: PRIVATE, content: `**All commands (${HELP.length})**\n${list}` });
+        const lines = [];
+        for (let i = 0; i < HELP.length; i += 6) lines.push(HELP.slice(i, i + 6).map(c => `\`/${c}\``).join('  '));
+        return await interaction.reply({ flags: PRIVATE, content: `**All commands (${HELP.length})**\n${lines.join('\n')}` });
       }
       const result = await control(getPlayer(interaction.guildId), interaction.customId.replace('m_', ''));
       const payload = typeof result === 'string' ? { flags: PRIVATE, content: result } : { ...result, flags: PRIVATE };
