@@ -235,7 +235,7 @@ function voiceFor(ctx) {
   return voice;
 }
 
-const ADMIN = new Set(['247', 'leave', 'setprefix', 'addgif', 'cleargifs', 'setchannel', 'removesetchannel',
+const ADMIN = new Set(['247', 'leave', 'setprefix', 'cleargifs', 'setchannel', 'removesetchannel',
   'defaultvolume', 'adddj', 'toggledj', 'announce']);
 const HELP = commands.map(c => c.name);
 const FILTERS = new Set(['8d', 'bassboost', 'bass', 'chipmunk', 'treblebass', 'karaoke', 'slowmo', 'pop',
@@ -366,12 +366,6 @@ async function run(ctx) {
       if (!value || value.length > 5 || /\s|`|@/.test(value)) return ctx.reply('Use 1-5 characters: no spaces, @ or backticks.');
       store.set(guildId, { prefix: value });
       return ctx.reply(`Prefix is now \`${value}\``);
-    }
-    case 'addgif': {
-      await ctx.defer();
-      const count = await images.addGif(guildId, ctx.attachment);
-      player.gif = null;
-      return ctx.reply(`GIF added. This server has ${count}.`);
     }
     case 'cleargifs':
       images.clearGifs(guildId);

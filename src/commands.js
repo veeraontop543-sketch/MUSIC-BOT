@@ -1,8 +1,6 @@
 const { SlashCommandBuilder } = require('discord.js');
 
 const command = (name, description) => new SlashCommandBuilder().setName(name).setDescription(description);
-const withImage = (builder, required = true) =>
-  builder.addAttachmentOption(o => o.setName('image').setDescription('Upload an image').setRequired(required));
 const text = (builder, name, description, required = true) =>
   builder.addStringOption(o => o.setName(name).setDescription(description).setRequired(required));
 const number = (builder, name, description, min, max, required = true) =>
@@ -117,6 +115,5 @@ module.exports = [
   command('checkvote', 'Check if you are vote or not for the bot'),
 
   // ── GIF management ───────────────────────────────────────
-  withImage(command('addgif', 'Add a music player GIF for this server')),
   command('cleargifs', 'Go back to the built-in player GIFs')
 ].map(c => c.toJSON());
