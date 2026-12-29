@@ -11,18 +11,18 @@ function youtubeClient(name) {
   return clients[name] || clients.WEB;
 }
 
-async function diagYoutube(videoId, clientName) {
+async function diagYoutube(videoId, clientName, endpoint) {
   const started = Date.now();
-  const body = {
-    context: { client: youtubeClient(clientName) },
-    videoId,
-    contentCheckOk: true,
-    racyCheckOk: true
-  };
+  const isSearch = endpoint === 'search';
+  const host = endpoint === 'innertube' ? 'youtubei.googleapis.com' : 'www.youtube.com';
+  const api = isSearch ? 'search' : 'player';
+  const body = isSearch
+    ? { context: { client: youtubeClient(clientName) }, query: videoId }
+    : { context: { client: youtubeClient(clientName) }, videoId, contentCheckOk: true, racyCheckOk: true };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
   try {
-    const res = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+    const res = await fetch(`https://${host}/youtubei/v1/${api}?prettyPrint=false`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -38,6 +38,8 @@ async function diagYoutube(videoId, clientName) {
     try { parsed = JSON.parse(text); } catch {}
     const streaming = parsed?.streamingData || {};
     return {
+      host,
+      api,
       ok: res.ok,
       status: res.status,
       ms: Date.now() - started,
@@ -50,7 +52,7 @@ async function diagYoutube(videoId, clientName) {
       videoTitle: parsed?.videoDetails?.title || null
     };
   } catch (err) {
-    return { error: err.name === 'AbortError' ? 'timeout 15s' : err.message, ms: Date.now() - started };
+    return { host, api, error: err.name === 'AbortError' ? 'timeout 15s' : err.message, ms: Date.now() - started };
   } finally {
     clearTimeout(timer);
   }
@@ -73,7 +75,8 @@ function createHealthServer() {
       }
       const videoId = url.searchParams.get('v') || 'zAiIgYOH4Ys';
       const client = url.searchParams.get('client') || 'WEB';
-      const result = await diagYoutube(videoId, client);
+      const endpoint = url.searchParams.get('endpoint') || 'www';
+      const result = await diagYoutube(videoId, client, endpoint);
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(result));
       return;
