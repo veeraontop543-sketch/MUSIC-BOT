@@ -40,6 +40,7 @@ class GuildPlayer {
     this._loop = false;
     this._volume = 100;
     this._errorTries = 0;
+    this._errorResetTimer = null;
     this.stopped = false;
     this.gif = null;
     this.gifSong = null;
@@ -103,6 +104,7 @@ class GuildPlayer {
   async enqueue(track) {
     if (!this.lavalinkPlayer) throw new Error('Join a voice channel before requesting a song.');
     this.stopped = false;
+    if (track?.userData?.requesterName !== 'Autoplay') this._errorTries = 0;
     await this.lavalinkPlayer.queue.add(track);
     if (!this.lavalinkPlayer.playing && !this.lavalinkPlayer.paused) {
       await this.lavalinkPlayer.play();
@@ -111,7 +113,11 @@ class GuildPlayer {
   }
 
   onTrackStart(track) {
-    this._errorTries = 0;
+    // Only clear the failure streak after a track actually plays for a while,
+    // so a stuck/broken track cannot loop retries forever.
+    clearTimeout(this._errorResetTimer);
+    this._errorResetTimer = setTimeout(() => { this._errorTries = 0; }, 30_000);
+    this._errorResetTimer.unref?.();
     const view = trackView(track);
     if (view) {
       this.history = [...this.history.slice(-49), { title: view.title, url: view.url }];
@@ -186,6 +192,10 @@ class GuildPlayer {
     }
     this.onUpdate(this);
     if (this.stopped || !this.autoplay || !this.canAutoplay(this)) return;
+    if ((this._errorTries || 0) >= 2) {
+      console.warn(`[autoplay:${this.guildId}] Pausing autoplay after repeated playback failures.`);
+      return;
+    }
     const seed = track || this.lavalinkPlayer?.queue.previous[0];
     if (!seed) return;
 

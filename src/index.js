@@ -881,6 +881,12 @@ async function createClient() {
     players.get(lavaPlayer.guildId)?.onTrackError(track, payload)
       .catch(err => console.warn(`[fallback:${lavaPlayer.guildId}] Could not recover track: ${err.message}`));
   });
+  client.lavalink.on('trackStuck', (lavaPlayer, track, payload) => {
+    const threshold = payload?.thresholdMs || 10000;
+    players.get(lavaPlayer.guildId)?.onTrackError(track, {
+      message: `Track got stuck (no audio for ${Math.round(threshold / 1000)}s).`
+    }).catch(err => console.warn(`[fallback:${lavaPlayer.guildId}] Could not recover stuck track: ${err.message}`));
+  });
   client.lavalink.on('queueEnd', (lavaPlayer, track) => {
     players.get(lavaPlayer.guildId)?.onQueueEnd(track)
       .catch(err => console.warn(`[autoplay:${lavaPlayer.guildId}]`, err.message));
