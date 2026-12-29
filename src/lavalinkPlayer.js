@@ -120,7 +120,10 @@ class GuildPlayer {
     this._errorResetTimer.unref?.();
     const view = trackView(track);
     if (view) {
-      this.history = [...this.history.slice(-49), { title: view.title, url: view.url }];
+      const replay = track.userData?.provider === 'jiosaavn'
+        ? [view.title, view.artist].filter(Boolean).join(' ')
+        : view.url;
+      this.history = [...this.history.slice(-49), { title: view.title, url: replay }];
       console.log(`[stream:${this.guildId}] Playing: ${view.title}`);
     }
     this.onUpdate(this);
