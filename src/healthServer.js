@@ -72,6 +72,31 @@ async function diagYoutube(videoId, clientName, endpoint) {
   }
 }
 
+async function diagPluginPlayer(videoId, visitor) {
+  const started = Date.now();
+  const [ua, client] = [
+    'com.google.android.apps.youtube.vr.pico/1.64.34 (Linux; U; Android 10; en_US; A8110 Build/5.13.7) gzip',
+    youtubeClient('ANDROID_VR')
+  ];
+  const body = JSON.stringify({ context: { client }, videoId, contentCheckOk: true, racyCheckOk: true });
+  const headers = { 'content-type': 'application/json', 'user-agent': ua, origin: 'https://www.youtube.com', 'x-youtube-client-name': '28', 'x-youtube-client-version': client.clientVersion };
+  if (visitor) headers['x-goog-visitor-id'] = visitor;
+  try {
+    const res = await fetch('https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false', {
+      method: 'POST', headers, body, signal: AbortSignal.timeout(15000)
+    });
+    const text = await res.text();
+    let parsed = null;
+    try { parsed = JSON.parse(text); } catch {}
+    return {
+      withVisitor: Boolean(visitor), status: res.status, ms: Date.now() - started, bytes: text.length,
+      playability: parsed?.playabilityStatus?.status || null, reason: parsed?.playabilityStatus?.reason || null
+    };
+  } catch (err) {
+    return { withVisitor: Boolean(visitor), error: err.name === 'TimeoutError' || err.name === 'AbortError' ? 'timeout 15s' : err.message, ms: Date.now() - started };
+  }
+}
+
 async function diagPlayerScript(videoId) {
   const started = Date.now();
   const page = await fetch(`https://www.youtube.com/embed/${videoId}`, {
@@ -123,7 +148,9 @@ function createHealthServer() {
       const endpoint = url.searchParams.get('endpoint') || 'www';
       const result = endpoint === 'script'
         ? await diagPlayerScript(videoId)
-        : await diagYoutube(videoId, client, endpoint);
+        : endpoint === 'plugin'
+          ? await diagPluginPlayer(videoId, url.searchParams.get('visitor'))
+          : await diagYoutube(videoId, client, endpoint);
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(result));
       return;
