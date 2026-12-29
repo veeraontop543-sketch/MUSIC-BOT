@@ -4,6 +4,7 @@ const media = require('../src/media');
 
 // Retries exist for a cold node in production; tests do not need the production wait.
 media.setWakeRetryDelay(0);
+media.setJiosaavnEnabled(false);
 
 const track = (title, author, extra = {}) => ({
   info: {

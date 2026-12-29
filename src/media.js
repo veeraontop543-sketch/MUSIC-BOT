@@ -2,6 +2,8 @@ const { searchJiosaavn, decodeEntities: decodeEntitiesRaw } = require('./jiosaav
 
 const REUSE_MS = 60 * 60_000;
 const cache = new Map();
+let jiosaavnEnabled = true;
+const setJiosaavnEnabled = enabled => { jiosaavnEnabled = Boolean(enabled); };
 const IS_YOUTUBE_LINK = /^https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)\//i;
 const IS_DIRECT_LINK = /^https?:\/\//i;
 const SEARCH_STOP_WORDS = new Set([
@@ -238,7 +240,7 @@ async function getTrack(query, requester, player) {
   }
 
   let track = null;
-  if (jiosaavnQuery) {
+  if (jiosaavnQuery && jiosaavnEnabled) {
     try {
       track = await resolveJiosaavnTrack(jiosaavnQuery, requester, player, { maxTries: 2 });
     } catch (err) {
@@ -269,15 +271,17 @@ async function getRelated(seed, history, player) {
   if (!info?.title) return null;
   const query = [info.title, info.author].filter(Boolean).join(' ');
   const played = new Set(history.map(track => songKey(track.title)));
-  try {
-    const track = await resolveJiosaavnTrack(query, { username: 'Autoplay' }, player, {
-      excludeTitles: played,
-      filter: song => song.durationMs >= 60_000 && song.durationMs <= 600_000,
-      maxTries: 2
-    });
-    if (track) return track;
-  } catch (err) {
-    console.warn(`[autoplay] JioSaavn selection failed: ${err.message}`);
+  if (jiosaavnEnabled) {
+    try {
+      const track = await resolveJiosaavnTrack(query, { username: 'Autoplay' }, player, {
+        excludeTitles: played,
+        filter: song => song.durationMs >= 60_000 && song.durationMs <= 600_000,
+        maxTries: 2
+      });
+      if (track) return track;
+    } catch (err) {
+      console.warn(`[autoplay] JioSaavn selection failed: ${err.message}`);
+    }
   }
   const result = await search({ query }, { username: 'Autoplay' }, player);
   return result.tracks.find(track => track.info?.title
@@ -294,18 +298,20 @@ async function getFallbackTrack(seed, player) {
   const requesterName = seed.userData?.requesterName || 'Autoplay';
   const failedUri = String(info.uri || '');
   const failedId = String(info.identifier || '');
-  try {
-    const alternative = await resolveJiosaavnTrack(query, { username: requesterName }, player, {
-      excludeIds: new Set(failedId ? [failedId] : []),
-      excludeUris: new Set(failedUri ? [failedUri] : []),
-      maxTries: 3
-    });
-    if (alternative) {
-      alternative.userData = { ...alternative.userData, requesterName };
-      return alternative;
+  if (jiosaavnEnabled) {
+    try {
+      const alternative = await resolveJiosaavnTrack(query, { username: requesterName }, player, {
+        excludeIds: new Set(failedId ? [failedId] : []),
+        excludeUris: new Set(failedUri ? [failedUri] : []),
+        maxTries: 3
+      });
+      if (alternative) {
+        alternative.userData = { ...alternative.userData, requesterName };
+        return alternative;
+      }
+    } catch (err) {
+      console.warn(`[fallback] JioSaavn selection failed: ${err.message}`);
     }
-  } catch (err) {
-    console.warn(`[fallback] JioSaavn selection failed: ${err.message}`);
   }
   if (!/^https?:\/\//.test(failedUri) || /youtu\.?be/i.test(failedUri) || info.sourceName === 'youtube') {
     const result = await search({ query }, { username: requesterName }, player);
@@ -336,4 +342,4 @@ async function getSoundCloudFallback(seed, player) {
   return track || null;
 }
 
-module.exports = { getTrack, getRelated, getFallbackTrack, getSoundCloudFallback, setWakeRetryDelay };
+module.exports = { getTrack, getRelated, getFallbackTrack, getSoundCloudFallback, setWakeRetryDelay, setJiosaavnEnabled };
