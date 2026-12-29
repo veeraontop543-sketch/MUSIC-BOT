@@ -59,6 +59,7 @@ async function diagYoutube(videoId, clientName, endpoint) {
       status: res.status,
       ms: Date.now() - started,
       bytes: text.length,
+      preview: res.ok ? undefined : text.slice(0, 300),
       playability: parsed?.playabilityStatus?.status || null,
       reason: parsed?.playabilityStatus?.reason || null,
       formats: (streaming.formats || []).length,
@@ -92,7 +93,8 @@ async function diagPluginPlayer(videoId, visitor) {
     try { parsed = JSON.parse(text); } catch {}
     return {
       withVisitor: Boolean(visitor), status: res.status, ms: Date.now() - started, bytes: text.length,
-      playability: parsed?.playabilityStatus?.status || null, reason: parsed?.playabilityStatus?.reason || null
+      playability: parsed?.playabilityStatus?.status || null, reason: parsed?.playabilityStatus?.reason || null,
+      preview: res.ok ? undefined : text.slice(0, 300)
     };
   } catch (err) {
     return { withVisitor: Boolean(visitor), error: err.name === 'TimeoutError' || err.name === 'AbortError' ? 'timeout 15s' : err.message, ms: Date.now() - started };
@@ -202,6 +204,36 @@ function createHealthServer() {
           : await diagYoutube(videoId, client, endpoint);
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(result));
+      return;
+    }
+
+    if (pathname === '/diag/fetch') {
+      if (!process.env.LAVALINK_PASSWORD || url.searchParams.get('key') !== process.env.LAVALINK_PASSWORD) {
+        res.writeHead(403).end();
+        return;
+      }
+      const target = url.searchParams.get('url');
+      if (!target || !/^https?:\/\//i.test(target)) {
+        res.writeHead(400, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: 'bad url' }));
+        return;
+      }
+      const started = Date.now();
+      try {
+        const upstream = await fetch(target, {
+          headers: { 'user-agent': url.searchParams.get('ua') || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' },
+          signal: AbortSignal.timeout(15000)
+        });
+        const text = await upstream.text();
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({
+          status: upstream.status, ms: Date.now() - started, bytes: text.length,
+          preview: text.slice(0, 500)
+        }));
+      } catch (err) {
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: err.message, ms: Date.now() - started }));
+      }
       return;
     }
 
