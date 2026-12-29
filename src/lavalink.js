@@ -21,7 +21,11 @@ function getNodeConfig(env = process.env) {
     retryAmount: 30,
     retryDelay: 5_000,
     retryTimespan: 180_000,
-    requestSignalTimeoutMS: 30_000
+    requestSignalTimeoutMS: 30_000,
+    // Lavalink sends stats every 60s; lavalink-client's 65s stats-based watchdog
+    // calls socket.terminate() (code 1006) whenever a frame arrives late, which
+    // wipes the session and every player on it. Use the 30s ws ping/pong check instead.
+    enablePingOnStatsCheck: false
   };
 }
 

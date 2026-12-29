@@ -759,6 +759,55 @@ async function onInteraction(interaction) {
   }
 }
 
+// Last session each node was connected with. A reconnect with the same session
+// resumes cleanly; a new session lost every Lavalink-side player, so voice state
+// and playback have to be rebuilt or the bot shows "playing" with no sound.
+const nodeSessions = new Map();
+let resyncInFlight = false;
+
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function resyncPlayersAfterNodeReconnect() {
+  if (resyncInFlight) return;
+  resyncInFlight = true;
+  try {
+    for (const guildPlayer of players.values()) {
+      const lava = guildPlayer.lavalinkPlayer;
+      const channelId = guildPlayer.voiceChannelId;
+      if (!lava || !channelId || !lava.node?.connected) continue;
+      const current = lava.queue.current || null;
+      const wasPaused = Boolean(lava.paused);
+      const position = Math.max(0, Math.floor(Number(lava.position) || 0));
+      try {
+        // Re-send the voice state. Discord answers with fresh voice state and
+        // voice server updates, which lavalink-client forwards to the new session.
+        await lava.connect();
+        await delay(2000);
+        if (current) {
+          const duration = Number(current.info?.duration) || 0;
+          const safePosition = duration > 0 ? Math.min(position, Math.max(0, duration - 1000)) : 0;
+          await lava.play({
+            clientTrack: current,
+            position: safePosition,
+            paused: wasPaused,
+            volume: Number(lava.volume) || 100
+          });
+        } else if (lava.queue.tracks.length) {
+          await lava.play({ paused: wasPaused });
+        }
+        if (guildPlayer.loop) await lava.setRepeatMode('track');
+        try { await lava.filterManager?.applyPlayerFilters?.(); } catch {}
+        console.log(`[stream:${guildPlayer.guildId}] Reconnected voice to the new Lavalink session${current ? ` and resumed: ${current.info?.title}` : ''}.`);
+        guildPlayer.onUpdate(guildPlayer);
+      } catch (err) {
+        console.warn(`[stream:${guildPlayer.guildId}] Could not rebuild player after Lavalink reconnect: ${err.message}`);
+      }
+    }
+  } finally {
+    resyncInFlight = false;
+  }
+}
+
 // Rejoins 24/7 channels after restarts, kicks or network drops.
 async function keepConnected() {
   for (const guildId of store.ids()) {
@@ -797,9 +846,28 @@ async function createClient() {
   client.lavalink.nodeManager.on('connect', node => {
     console.log(`[lavalink] Connected to node "${node.id}".`);
     keepConnected().catch(err => console.warn('[247]', err.message));
+    const previous = nodeSessions.get(node.id);
+    const timer = setTimeout(() => {
+      const current = node.sessionId;
+      if (!previous || !current) return;
+      if (current === previous) {
+        console.log('[lavalink] Session resumed; players kept.');
+        return;
+      }
+      delete node.options.sessionId;
+      nodeSessions.delete(node.id);
+      console.warn('[lavalink] New Lavalink session; rebuilding voice and playback for active players.');
+      resyncPlayersAfterNodeReconnect().catch(err => console.warn('[lavalink] Player resync failed:', err.message));
+    }, 1500);
+    timer.unref?.();
   });
   client.lavalink.nodeManager.on('disconnect', (node, reason) => {
     console.warn(`[lavalink] Node "${node.id}" disconnected${reason?.code ? ` (code ${reason.code})` : ''}: ${reason?.reason || 'connection closed'}`);
+    if (node.sessionId) {
+      nodeSessions.set(node.id, node.sessionId);
+      // Let lavalink-client's auto-reconnect ask Lavalink to resume this session.
+      node.options.sessionId = node.sessionId;
+    }
   });
   client.lavalink.nodeManager.on('reconnecting', node => {
     console.warn(`[lavalink] Reconnecting to node "${node.id}".`);

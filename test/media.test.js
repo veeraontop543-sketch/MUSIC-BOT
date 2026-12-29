@@ -5,12 +5,14 @@ const media = require('../src/media');
 // Retries exist for a cold node in production; tests do not need the production wait.
 media.setWakeRetryDelay(0);
 
-const track = (title, author) => ({
+const track = (title, author, extra = {}) => ({
   info: {
+    identifier: extra.identifier || title,
     title,
     author,
-    uri: `https://soundcloud.com/test/${encodeURIComponent(title)}`,
-    duration: 180_000
+    uri: extra.uri || `https://www.youtube.com/watch?v=${encodeURIComponent(title)}`,
+    duration: 180_000,
+    sourceName: 'youtube'
   },
   userData: {}
 });
@@ -27,7 +29,7 @@ test('text searches skip irrelevant tracks and fall back through available sourc
 
   const result = await media.getTrack('unique fallback query 2026', { username: 'tester' }, player);
 
-  assert.deepEqual(calls, ['scsearch', 'ytmsearch', 'ytsearch']);
+  assert.deepEqual(calls, ['ytmsearch', 'ytsearch']);
   assert.equal(result.info.title, 'Fallback query YouTube result');
   assert.equal(result.userData.requesterName, 'tester');
 });
@@ -44,32 +46,17 @@ test('text searches race every source and YouTube Music still wins its result', 
   const result = await media.getTrack('unique YouTube Music query 2026', { username: 'tester' }, player);
 
   // Sources race in parallel; every one of them is asked.
-  assert.deepEqual(calls, ['scsearch', 'ytmsearch', 'ytsearch']);
+  assert.deepEqual(calls, ['ytmsearch', 'ytsearch']);
   assert.equal(result.info.title, 'YouTube Music result');
 });
 
-test('text searches race every source and SoundCloud still wins its result', async () => {
-  const calls = [];
-  const player = {
-    async search(query) {
-      calls.push(query.source);
-      return { tracks: query.source === 'scsearch' ? [track('SoundCloud result')] : [] };
-    }
-  };
-
-  const result = await media.getTrack('unique soundcloud query 2026', { username: 'tester' }, player);
-
-  assert.deepEqual(calls, ['scsearch', 'ytmsearch', 'ytsearch']);
-  assert.equal(result.info.title, 'SoundCloud result');
-});
-
-test('autoplay searches SoundCloud first and excludes previously played tracks', async () => {
+test('autoplay searches YouTube sources and excludes previously played tracks', async () => {
   const calls = [];
   const player = {
     async search(query) {
       calls.push(query.source);
       return {
-        tracks: query.source === 'scsearch'
+        tracks: query.source === 'ytmsearch'
           ? [
               track('Chiri Thottu', 'Justin Prabhakaran'),
               track('Already played', 'Artist'),
@@ -86,43 +73,56 @@ test('autoplay searches SoundCloud first and excludes previously played tracks',
     player
   );
 
-  assert.deepEqual(calls, ['scsearch', 'ytmsearch', 'ytsearch']);
+  assert.deepEqual(calls, ['ytmsearch', 'ytsearch']);
   assert.equal(next.info.title, 'New related track');
 });
 
-test('YouTube playback fallback searches SoundCloud and preserves requester attribution', async () => {
+test('playback fallback skips the failed track and keeps requester attribution', async () => {
   const calls = [];
-  const player = {
-    async search(query, requester) {
-      calls.push({ query, requester });
-      return { tracks: [track('Song title SoundCloud alternative')] };
-    }
-  };
   const failedTrack = {
-    info: { title: 'Song title', author: 'Artist', sourceName: 'youtube' },
+    info: {
+      identifier: 'failed-id',
+      title: 'Song title',
+      author: 'Artist',
+      uri: 'https://www.youtube.com/watch?v=failed-id',
+      sourceName: 'youtube'
+    },
     userData: { requesterName: 'Music fan' }
   };
+  const player = {
+    node: { connected: true },
+    async search(query, requester) {
+      calls.push({ query, requester });
+      return { tracks: [failedTrack, track('Song title alternative', 'Artist')] };
+    }
+  };
 
-  const fallback = await media.getSoundCloudFallback(failedTrack, player);
+  const fallback = await media.getFallbackTrack(failedTrack, player);
 
-  assert.equal(calls[0].query.source, 'scsearch');
-  assert.match(calls[0].query.query, /Song title Artist/);
-  assert.equal(fallback.info.title, 'Song title SoundCloud alternative');
+  assert.equal(calls[0].query.query, 'Song title Artist');
+  assert.equal(fallback.info.title, 'Song title alternative');
   assert.equal(fallback.userData.requesterName, 'Music fan');
 });
 
-test('YouTube playback fallback rejects unrelated SoundCloud tracks', async () => {
-  const player = {
-    async search() {
-      return { tracks: [track('Chiri Thottu', 'Justin Prabhakaran')] };
-    }
-  };
+test('playback fallback returns null when only the failed track comes back', async () => {
   const failedTrack = {
-    info: { title: 'KALYANI (Remix)', author: 'ARJN', sourceName: 'youtube' },
+    info: {
+      identifier: 'failed-id',
+      title: 'KALYANI (Remix)',
+      author: 'ARJN',
+      uri: 'https://www.youtube.com/watch?v=failed-id',
+      sourceName: 'youtube'
+    },
     userData: { requesterName: 'Music fan' }
   };
+  const player = {
+    node: { connected: true },
+    async search() {
+      return { tracks: [failedTrack] };
+    }
+  };
 
-  assert.equal(await media.getSoundCloudFallback(failedTrack, player), null);
+  assert.equal(await media.getFallbackTrack(failedTrack, player), null);
 });
 
 test('node timeouts are retried and then reported as availability errors instead of missing songs', async () => {
@@ -144,9 +144,9 @@ test('node timeouts are retried and then reported as availability errors instead
   );
   // Every attempt walks all sources before the error is surfaced.
   assert.deepEqual(calls, [
-    'scsearch', 'ytmsearch', 'ytsearch',
-    'scsearch', 'ytmsearch', 'ytsearch',
-    'scsearch', 'ytmsearch', 'ytsearch'
+    'ytmsearch', 'ytsearch',
+    'ytmsearch', 'ytsearch',
+    'ytmsearch', 'ytsearch'
   ]);
 });
 

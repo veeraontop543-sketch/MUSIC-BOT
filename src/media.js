@@ -53,7 +53,7 @@ async function runSearch(query, requester, player) {
     return result;
   }
 
-  const sources = query.source ? [query.source] : ['scsearch', 'ytmsearch', 'ytsearch'];
+  const sources = query.source ? [query.source] : ['ytmsearch', 'ytsearch'];
   if (sources.length === 1) {
     const [source] = sources;
     const result = await player.search({ ...query, source }, requester).catch(err => { throw normaliseSearchError(err); });
@@ -188,6 +188,29 @@ async function getRelated(seed, history, player) {
     && track.info.duration <= 600_000) || null;
 }
 
+// A failed stream (usually a YouTube client timeout) is retried with a different
+// search result for the same song instead of a SoundCloud search, which the node
+// cannot resolve reliably.
+async function getFallbackTrack(seed, player) {
+  const info = seed?.info;
+  if (!info?.title) return null;
+  const query = [info.title, info.author].filter(Boolean).join(' ');
+  const requesterName = seed.userData?.requesterName || 'Autoplay';
+  const result = await search({ query }, { username: requesterName }, player);
+  const failedUri = String(info.uri || '');
+  const failedId = String(info.identifier || '');
+  const track = result.tracks?.find(candidate => {
+    const other = candidate.info || {};
+    return other.uri !== failedUri
+      && String(other.identifier || '') !== failedId
+      && hasRelevantTokens(info.title, other.title);
+  });
+  if (track) {
+    track.userData = { ...track.userData, requesterName };
+  }
+  return track || null;
+}
+
 async function getSoundCloudFallback(seed, player) {
   const info = seed?.info;
   if (!info?.title) return null;
@@ -201,4 +224,4 @@ async function getSoundCloudFallback(seed, player) {
   return track || null;
 }
 
-module.exports = { getTrack, getRelated, getSoundCloudFallback, setWakeRetryDelay };
+module.exports = { getTrack, getRelated, getFallbackTrack, getSoundCloudFallback, setWakeRetryDelay };

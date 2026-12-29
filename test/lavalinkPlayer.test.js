@@ -71,15 +71,15 @@ test('GuildPlayer connects to Lavalink and starts queued tracks with a stable cu
   assert.equal(player.current, player.current);
 });
 
-test('YouTube track errors queue a SoundCloud replacement without reporting a false failure', async t => {
+test('YouTube track errors queue an alternative replacement without reporting a false failure', async t => {
   const media = require('../src/media');
-  const originalFallback = media.getSoundCloudFallback;
+  const originalFallback = media.getFallbackTrack;
   const alternative = {
-    info: { title: 'SoundCloud alternative', sourceName: 'soundcloud' },
+    info: { title: 'Alternative result', sourceName: 'youtube' },
     userData: {}
   };
-  media.getSoundCloudFallback = async () => alternative;
-  t.after(() => { media.getSoundCloudFallback = originalFallback; });
+  media.getFallbackTrack = async () => alternative;
+  t.after(() => { media.getFallbackTrack = originalFallback; });
 
   const { manager, state } = createManager();
   let errors = 0;

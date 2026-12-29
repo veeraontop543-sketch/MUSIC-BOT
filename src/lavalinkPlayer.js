@@ -39,6 +39,7 @@ class GuildPlayer {
     this.history = [];
     this._loop = false;
     this._volume = 100;
+    this._errorTries = 0;
     this.stopped = false;
     this.gif = null;
     this.gifSong = null;
@@ -110,6 +111,7 @@ class GuildPlayer {
   }
 
   onTrackStart(track) {
+    this._errorTries = 0;
     const view = trackView(track);
     if (view) {
       this.history = [...this.history.slice(-49), { title: view.title, url: view.url }];
@@ -131,14 +133,16 @@ class GuildPlayer {
     const sourceName = String(track?.info?.sourceName || '').toLowerCase();
     const uri = String(track?.info?.uri || '');
     const isYouTube = sourceName === 'youtube' || /(?:youtube\.com|youtu\.be)/i.test(uri);
-    if (!isYouTube || !this.lavalinkPlayer || this.pendingFallback) {
+    const tries = this._errorTries || 0;
+    if (!isYouTube || !this.lavalinkPlayer || this.pendingFallback || tries >= 2) {
       if (view) this.onError(this, view, new Error(message));
       return Promise.resolve(null);
     }
 
+    this._errorTries = tries + 1;
     const fallback = { recovered: false, promise: null };
     this.pendingFallback = fallback;
-    fallback.promise = media.getSoundCloudFallback(track, this.lavalinkPlayer)
+    fallback.promise = media.getFallbackTrack(track, this.lavalinkPlayer)
       .then(async alternative => {
         if (!alternative || this.stopped || this.pendingFallback !== fallback) {
           if (!alternative && view) this.onError(this, view, new Error(message));
@@ -156,12 +160,12 @@ class GuildPlayer {
           await this.enqueue(alternative);
         }
         fallback.recovered = true;
-        console.log(`[fallback:${this.guildId}] Trying SoundCloud: ${alternative.info.title}`);
+        console.log(`[fallback:${this.guildId}] Trying another result: ${alternative.info.title}`);
         this.onUpdate(this);
         return alternative;
       })
       .catch(err => {
-        console.warn(`[fallback:${this.guildId}] SoundCloud search failed: ${err.message}`);
+        console.warn(`[fallback:${this.guildId}] Alternative search failed: ${err.message}`);
         if (view) this.onError(this, view, new Error(message));
         return null;
       })

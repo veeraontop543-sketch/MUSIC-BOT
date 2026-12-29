@@ -18,7 +18,8 @@ test('Lavalink node configuration reads host, password, port and TLS settings', 
     retryAmount: 30,
     retryDelay: 5000,
     retryTimespan: 180000,
-    requestSignalTimeoutMS: 30000
+    requestSignalTimeoutMS: 30000,
+    enablePingOnStatsCheck: false
   });
 });
 
