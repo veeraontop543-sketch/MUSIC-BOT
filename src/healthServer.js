@@ -58,6 +58,37 @@ async function diagYoutube(videoId, clientName, endpoint) {
   }
 }
 
+async function diagPlayerScript(videoId) {
+  const started = Date.now();
+  const page = await fetch(`https://www.youtube.com/watch?v=${videoId}`, {
+    headers: {
+      'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+    }
+  }).then(r => r.text());
+  const match = page.match(/"jsUrl":"([^"]+)"/);
+  if (!match) return { error: 'no jsUrl', pageMs: Date.now() - started, pageBytes: page.length };
+  const scriptUrl = match[1].startsWith('http') ? match[1] : `https://www.youtube.com${match[1]}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
+  try {
+    const res = await fetch(scriptUrl, {
+      headers: {
+        'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+      },
+      signal: controller.signal
+    });
+    const text = await res.text();
+    return {
+      scriptUrl, status: res.status, bytes: text.length,
+      pageMs: Date.now() - started, totalMs: Date.now() - started
+    };
+  } catch (err) {
+    return { scriptUrl, error: err.name === 'AbortError' ? 'timeout 20s' : err.message, ms: Date.now() - started };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function createHealthServer() {
   return http.createServer(async (req, res) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -76,7 +107,9 @@ function createHealthServer() {
       const videoId = url.searchParams.get('v') || 'zAiIgYOH4Ys';
       const client = url.searchParams.get('client') || 'WEB';
       const endpoint = url.searchParams.get('endpoint') || 'www';
-      const result = await diagYoutube(videoId, client, endpoint);
+      const result = endpoint === 'script'
+        ? await diagPlayerScript(videoId)
+        : await diagYoutube(videoId, client, endpoint);
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(result));
       return;
