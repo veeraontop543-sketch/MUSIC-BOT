@@ -33,9 +33,16 @@ plugins:
     remoteCipher:
       url: "https://cipher.kikkia.dev/"
       userAgent: "yt-source"
-    # Anonymous ANDROID_VR only: returns direct/SABR formats without OAuth.
+    # ANDROID_VR carries the signed-in OAuth token so music videos do not hit
+    # "Sign in to confirm you're not a bot".
     clients:
       - ANDROID_VR
+    oauth:
+      maxConsecutiveRefreshFailCount: 3
+      randomRotation: false
+      vr:
+        - "1//0gXqy31052ScfCgYIARAAGBASSQF-L9IriJcWY8t1Vfct2s3rXmq8uzYsDfKqCqYPDFtotdYane-ctlMZXSb4RZd_DSYi4sH-uedhHP4yosQq_qKVBRoK5wxqSFA"
+      tv: []
 
 logging:
   file:
