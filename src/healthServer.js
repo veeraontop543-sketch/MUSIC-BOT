@@ -128,15 +128,62 @@ async function diagPlayerScript(videoId) {
   }
 }
 
+const cipherRequests = [];
+
+function readBody(req) {
+  return new Promise(resolve => {
+    const chunks = [];
+    req.on('data', c => chunks.push(c));
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', () => resolve(''));
+  });
+}
+
 function createHealthServer() {
   return http.createServer(async (req, res) => {
+    const url = new URL(req.url || '/', 'http://localhost');
+    const pathname = url.pathname;
+
+    if (pathname.startsWith('/cipher/') && req.method === 'POST') {
+      const body = await readBody(req);
+      const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+      const entry = { at: new Date().toISOString(), path: pathname, ip, bytes: body.length };
+      cipherRequests.push(entry);
+      if (cipherRequests.length > 40) cipherRequests.shift();
+      try {
+        const upstream = await fetch(`https://cipher.kikkia.dev/${pathname.slice('/cipher/'.length)}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'user-agent': req.headers['user-agent'] || 'yt-source' },
+          body,
+          signal: AbortSignal.timeout(15000)
+        });
+        const text = await upstream.text();
+        entry.upstream = upstream.status;
+        entry.preview = text.slice(0, 160);
+        res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') || 'application/json' });
+        res.end(text);
+      } catch (err) {
+        entry.error = err.message;
+        res.writeHead(502, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: 'cipher proxy failed' }));
+      }
+      return;
+    }
+
+    if (pathname === '/cipher-log' && req.method === 'GET') {
+      if (!process.env.LAVALINK_PASSWORD || url.searchParams.get('key') !== process.env.LAVALINK_PASSWORD) {
+        res.writeHead(403).end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(cipherRequests));
+      return;
+    }
+
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405, { Allow: 'GET, HEAD' }).end();
       return;
     }
-
-    const url = new URL(req.url || '/', 'http://localhost');
-    const pathname = url.pathname;
 
     if (pathname === '/diag/youtube') {
       if (!process.env.LAVALINK_PASSWORD || url.searchParams.get('key') !== process.env.LAVALINK_PASSWORD) {
