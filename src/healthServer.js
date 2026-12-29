@@ -2,10 +2,10 @@ const http = require('node:http');
 
 function youtubeClient(name) {
   const clients = {
-    WEB: { clientName: 'WEB', clientVersion: '2.20241201.00.00', hl: 'en', gl: 'US' },
+    WEB: { clientName: 'WEB', clientVersion: '2.20250403.01.00', hl: 'en', gl: 'US' },
     ANDROID_VR: {
-      clientName: 'ANDROID_VR', clientVersion: '1.60.19', androidSdkVersion: 32,
-      osName: 'Android', osVersion: '12', deviceMake: 'Oculus', deviceModel: 'Quest 3', hl: 'en', gl: 'US'
+      clientName: 'ANDROID_VR', clientVersion: '1.64.34', androidSdkVersion: 29,
+      osName: 'Android', osVersion: '10', deviceMake: 'Pico', deviceModel: 'A8110', hl: 'en', gl: 'US'
     }
   };
   return clients[name] || clients.WEB;
@@ -27,7 +27,7 @@ async function diagYoutube(videoId, clientName, endpoint) {
       headers: {
         'content-type': 'application/json',
         'user-agent': clientName === 'ANDROID_VR'
-          ? 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; en_US; Quest 3 Build/SQ3A.220605.009.A1) gzip'
+          ? 'com.google.android.apps.youtube.vr.pico/1.64.34 (Linux; U; Android 10; en_US; A8110 Build/5.13.7) gzip'
           : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
       },
       body: JSON.stringify(body),
@@ -37,6 +37,19 @@ async function diagYoutube(videoId, clientName, endpoint) {
     let parsed = null;
     try { parsed = JSON.parse(text); } catch {}
     const streaming = parsed?.streamingData || {};
+    const allFormats = [...(streaming.formats || []), ...(streaming.adaptiveFormats || [])];
+    const audio = allFormats.find(f => String(f.mimeType || '').startsWith('audio/') && f.url);
+    let streamProbe = null;
+    if (audio) {
+      const t2 = Date.now();
+      try {
+        const r2 = await fetch(audio.url, { headers: { range: 'bytes=0-2047' }, signal: AbortSignal.timeout(15000) });
+        const buf = await r2.arrayBuffer();
+        streamProbe = { status: r2.status, ms: Date.now() - t2, bytes: buf.byteLength, itag: audio.itag };
+      } catch (err) {
+        streamProbe = { error: err.name === 'TimeoutError' || err.name === 'AbortError' ? 'timeout 15s' : err.message, ms: Date.now() - t2, itag: audio.itag };
+      }
+    }
     return {
       host,
       api,
@@ -49,7 +62,8 @@ async function diagYoutube(videoId, clientName, endpoint) {
       formats: (streaming.formats || []).length,
       adaptive: (streaming.adaptiveFormats || []).length,
       hasSabr: Boolean(streaming.serverAbrStreamingUrl),
-      videoTitle: parsed?.videoDetails?.title || null
+      videoTitle: parsed?.videoDetails?.title || null,
+      streamProbe
     };
   } catch (err) {
     return { host, api, error: err.name === 'AbortError' ? 'timeout 15s' : err.message, ms: Date.now() - started };
@@ -60,7 +74,7 @@ async function diagYoutube(videoId, clientName, endpoint) {
 
 async function diagPlayerScript(videoId) {
   const started = Date.now();
-  const page = await fetch(`https://www.youtube.com/watch?v=${videoId}`, {
+  const page = await fetch(`https://www.youtube.com/embed/${videoId}`, {
     headers: {
       'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
     }
