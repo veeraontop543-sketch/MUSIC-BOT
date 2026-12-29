@@ -881,6 +881,11 @@ async function createClient() {
     players.get(lavaPlayer.guildId)?.onTrackError(track, payload)
       .catch(err => console.warn(`[fallback:${lavaPlayer.guildId}] Could not recover track: ${err.message}`));
   });
+  client.lavalink.on('playerUpdate', (oldPlayer, player) => {
+    if (!player || (!player.playing && !player.paused)) return;
+    const pos = Number(player.position ?? player.lastPosition ?? 0);
+    console.log(`[stream:${player.guildId}] state=${player.playing ? 'playing' : 'paused'} pos=${pos}ms voice=${player.connected}`);
+  });
   client.lavalink.on('trackStuck', (lavaPlayer, track, payload) => {
     const threshold = payload?.thresholdMs || 10000;
     players.get(lavaPlayer.guildId)?.onTrackError(track, {
