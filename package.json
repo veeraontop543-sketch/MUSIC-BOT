@@ -4,6 +4,7 @@
   "description": "Discord music bot with Lavalink playback",
   "main": "index.js",
   "scripts": {
+    "postinstall": "node scripts/setup-lavalink.js",
     "start": "node index.js",
     "deploy": "node src/deploy-commands.js"
   },

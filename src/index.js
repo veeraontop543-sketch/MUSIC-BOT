@@ -7,6 +7,7 @@ const {
 const media = require('./media');
 const { createHealthServer } = require('./healthServer');
 const { createLavalinkManager } = require('./lavalink');
+const { startBundledLavalink } = require('./localLavalink');
 const { startNodeKeepalive } = require('./keepalive');
 const { GuildPlayer } = require('./lavalinkPlayer');
 const commands = require('./commands');
@@ -946,6 +947,7 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
 }
 
 (async () => {
+  startBundledLavalink();
   await createClient();
   await client.login(TOKEN);
 })().catch(err => {

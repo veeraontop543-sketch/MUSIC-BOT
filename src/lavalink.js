@@ -1,9 +1,10 @@
 const { LavalinkManager } = require('lavalink-client');
 
 function getNodeConfig(env = process.env) {
-  const host = env.LAVALINK_HOST?.trim();
+  const local = String(env.LOCAL_LAVALINK || '').toLowerCase() === 'true' || env.LOCAL_LAVALINK === '1';
+  const host = local ? '127.0.0.1' : env.LAVALINK_HOST?.trim();
   const authorization = env.LAVALINK_PASSWORD?.trim();
-  const port = Number(env.LAVALINK_PORT || 2333);
+  const port = local ? Number(env.LOCAL_LAVALINK_PORT || 2333) : Number(env.LAVALINK_PORT || 2333);
 
   if (!host || !authorization) {
     throw new Error('Set LAVALINK_HOST and LAVALINK_PASSWORD to your Lavalink node credentials.');
@@ -17,7 +18,7 @@ function getNodeConfig(env = process.env) {
     host,
     port,
     authorization,
-    secure: String(env.LAVALINK_SECURE).toLowerCase() === 'true',
+    secure: local ? false : String(env.LAVALINK_SECURE).toLowerCase() === 'true',
     retryAmount: 30,
     retryDelay: 5_000,
     retryTimespan: 180_000,
