@@ -49,4 +49,5 @@ logging:
     path: ./logs/
   level:
     root: INFO
-    lavalink: INFO
+    lavalink: DEBUG
+    dev.lavalink.youtube: DEBUG

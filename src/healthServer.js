@@ -227,9 +227,12 @@ function createHealthServer() {
         return;
       }
       const identifier = url.searchParams.get('identifier');
+      const customPath = url.searchParams.get('path');
       const target = identifier
         ? `http://127.0.0.1:2333/v4/loadtracks?identifier=${encodeURIComponent(identifier)}`
-        : 'http://127.0.0.1:2333/v4/info';
+        : customPath && customPath.startsWith('/v4/')
+          ? `http://127.0.0.1:2333${customPath}`
+          : 'http://127.0.0.1:2333/v4/info';
       try {
         const upstream = await fetch(target, {
           headers: { Authorization: process.env.LAVALINK_PASSWORD },
