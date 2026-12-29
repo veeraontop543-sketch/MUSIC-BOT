@@ -1,4 +1,6 @@
 const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
 
 function youtubeClient(name) {
   const clients = {
@@ -200,6 +202,46 @@ function createHealthServer() {
           : await diagYoutube(videoId, client, endpoint);
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(result));
+      return;
+    }
+
+    if (pathname === '/diag/node-log') {
+      if (!process.env.LAVALINK_PASSWORD || url.searchParams.get('key') !== process.env.LAVALINK_PASSWORD) {
+        res.writeHead(403).end();
+        return;
+      }
+      const dir = path.resolve(__dirname, '..', 'lavalink', 'logs');
+      let files = [];
+      try { files = fs.readdirSync(dir).map(name => ({ name, mtime: fs.statSync(path.join(dir, name)).mtimeMs })); } catch {}
+      files.sort((a, b) => b.mtime - a.mtime);
+      const newest = files[0] ? path.join(dir, files[0].name) : null;
+      const tail = newest ? fs.readFileSync(newest, 'utf8').split(/\r?\n/).slice(-240).join('\n') : '';
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end(tail || 'no lavalink log file');
+      return;
+    }
+
+    if (pathname === '/diag/node') {
+      if (!process.env.LAVALINK_PASSWORD || url.searchParams.get('key') !== process.env.LAVALINK_PASSWORD) {
+        res.writeHead(403).end();
+        return;
+      }
+      const identifier = url.searchParams.get('identifier');
+      const target = identifier
+        ? `http://127.0.0.1:2333/v4/loadtracks?identifier=${encodeURIComponent(identifier)}`
+        : 'http://127.0.0.1:2333/v4/info';
+      try {
+        const upstream = await fetch(target, {
+          headers: { Authorization: process.env.LAVALINK_PASSWORD },
+          signal: AbortSignal.timeout(25000)
+        });
+        const text = await upstream.text();
+        res.writeHead(upstream.status, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(text);
+      } catch (err) {
+        res.writeHead(502, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: err.message }));
+      }
       return;
     }
 
