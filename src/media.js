@@ -1,5 +1,9 @@
+const { searchJiosaavn, decodeEntities: decodeEntitiesRaw } = require('./jiosaavn');
+
 const REUSE_MS = 60 * 60_000;
 const cache = new Map();
+const IS_YOUTUBE_LINK = /^https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)\//i;
+const IS_DIRECT_LINK = /^https?:\/\//i;
 const SEARCH_STOP_WORDS = new Set([
   'and', 'audio', 'cover', 'feat', 'from', 'full', 'hd', 'lyrics', 'lyrical', 'music',
   'official', 'original', 'remix', 'song', 'the', 'video', 'version', 'with'
@@ -40,6 +44,69 @@ async function spotifySearch(link) {
   }
   if (!title) throw new Error('Could not read that Spotify link.');
   return decode(`${title} ${artist || ''}`).trim();
+}
+
+async function youtubeLinkTitle(link) {
+  try {
+    const res = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(link)}&format=json`, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; Discordbot/2.0)' },
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data?.title ? decodeEntitiesRaw(data.title).trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function loadHttpTrack(song, requester, player) {
+  if (player.node && !player.node.connected) {
+    throw new Error('The Lavalink node is disconnected. Wait for it to reconnect, then try again.');
+  }
+  const result = await player.search(song.streamUrl, requester, true);
+  const track = result?.tracks?.[0];
+  if (!track?.info) throw new Error(`Could not resolve stream for ${song.title}.`);
+  track.info.title = song.title || track.info.title;
+  track.info.author = song.artist || track.info.author || 'Unknown';
+  if (song.durationMs) track.info.duration = song.durationMs;
+  if (song.image) track.info.artworkUrl = song.image;
+  if (song.url) track.info.uri = song.url;
+  if (song.id) track.info.identifier = song.id;
+  track.userData = {
+    ...(track.userData || {}),
+    provider: 'jiosaavn',
+    jiosaavnId: song.id || null,
+    jiosaavnUrl: song.url || null
+  };
+  return track;
+}
+
+async function resolveJiosaavnTrack(query, requester, player, {
+  excludeIds = new Set(),
+  excludeUris = new Set(),
+  excludeTitles = new Set(),
+  filter = null,
+  maxTries = 3
+} = {}) {
+  const songs = await searchJiosaavn(query);
+  let tries = 0;
+  let lastError = null;
+  for (const song of songs) {
+    if (excludeIds.has(song.id) || excludeUris.has(song.url) || excludeUris.has(song.streamUrl)) continue;
+    if (excludeTitles.has(songKey(song.title))) continue;
+    if (filter && !filter(song)) continue;
+    if (tries >= maxTries) break;
+    tries++;
+    try {
+      return await loadHttpTrack(song, requester, player);
+    } catch (err) {
+      lastError = err;
+      console.warn(`[jiosaavn] Stream load failed for "${song.title}": ${err.message}`);
+    }
+  }
+  if (lastError && tries > 0) throw lastError;
+  return null;
 }
 
 async function runSearch(query, requester, player) {
@@ -155,13 +222,34 @@ async function getTrack(query, requester, player) {
     return { ...hit.track, userData: { ...hit.track.userData, requesterName: requester.tag || requester.username, requesterId: requester.id || hit.track.userData?.requesterId || null } };
   }
 
-  const target = /^https?:\/\/open\.spotify\.com\//i.test(query)
-    ? { query: await spotifySearch(query) }
-    : /^https?:\/\//i.test(query)
-      ? query
-      : { query };
-  const result = await search(target, requester, player);
-  const track = result.tracks[0];
+  let jiosaavnQuery = null;
+  let target;
+  if (/^https?:\/\/open\.spotify\.com\//i.test(query)) {
+    jiosaavnQuery = await spotifySearch(query);
+    target = { query: jiosaavnQuery };
+  } else if (IS_YOUTUBE_LINK.test(query)) {
+    jiosaavnQuery = await youtubeLinkTitle(query);
+    target = query;
+  } else if (IS_DIRECT_LINK.test(query)) {
+    target = query;
+  } else {
+    jiosaavnQuery = query;
+    target = { query };
+  }
+
+  let track = null;
+  if (jiosaavnQuery) {
+    try {
+      track = await resolveJiosaavnTrack(jiosaavnQuery, requester, player, { maxTries: 2 });
+    } catch (err) {
+      console.warn(`[search] JioSaavn unavailable (${err.message}); trying Lavalink search.`);
+    }
+  }
+  if (!track) {
+    const result = await search(target, requester, player);
+    track = result.tracks[0];
+  }
+  if (!track) throw new Error('No matching song found. Try a different title or link.');
   track.userData = {
     ...track.userData,
     requesterName: requester.tag || requester.username || 'Unknown',
@@ -180,35 +268,59 @@ async function getRelated(seed, history, player) {
   const info = seed?.info;
   if (!info?.title) return null;
   const query = [info.title, info.author].filter(Boolean).join(' ');
-  const result = await search({ query }, { username: 'Autoplay' }, player);
   const played = new Set(history.map(track => songKey(track.title)));
+  try {
+    const track = await resolveJiosaavnTrack(query, { username: 'Autoplay' }, player, {
+      excludeTitles: played,
+      filter: song => song.durationMs >= 60_000 && song.durationMs <= 600_000,
+      maxTries: 2
+    });
+    if (track) return track;
+  } catch (err) {
+    console.warn(`[autoplay] JioSaavn selection failed: ${err.message}`);
+  }
+  const result = await search({ query }, { username: 'Autoplay' }, player);
   return result.tracks.find(track => track.info?.title
     && !played.has(songKey(track.info.title))
     && track.info.duration >= 60_000
     && track.info.duration <= 600_000) || null;
 }
 
-// A failed stream (usually a YouTube client timeout) is retried with a different
-// search result for the same song instead of a SoundCloud search, which the node
-// cannot resolve reliably.
+// A failed stream is retried with another result for the same song.
 async function getFallbackTrack(seed, player) {
   const info = seed?.info;
   if (!info?.title) return null;
   const query = [info.title, info.author].filter(Boolean).join(' ');
   const requesterName = seed.userData?.requesterName || 'Autoplay';
-  const result = await search({ query }, { username: requesterName }, player);
   const failedUri = String(info.uri || '');
   const failedId = String(info.identifier || '');
-  const track = result.tracks?.find(candidate => {
-    const other = candidate.info || {};
-    return other.uri !== failedUri
-      && String(other.identifier || '') !== failedId
-      && hasRelevantTokens(info.title, other.title);
-  });
-  if (track) {
-    track.userData = { ...track.userData, requesterName };
+  try {
+    const alternative = await resolveJiosaavnTrack(query, { username: requesterName }, player, {
+      excludeIds: new Set(failedId ? [failedId] : []),
+      excludeUris: new Set(failedUri ? [failedUri] : []),
+      maxTries: 3
+    });
+    if (alternative) {
+      alternative.userData = { ...alternative.userData, requesterName };
+      return alternative;
+    }
+  } catch (err) {
+    console.warn(`[fallback] JioSaavn selection failed: ${err.message}`);
   }
-  return track || null;
+  if (!/^https?:\/\//.test(failedUri) || /youtu\.?be/i.test(failedUri) || info.sourceName === 'youtube') {
+    const result = await search({ query }, { username: requesterName }, player);
+    const track = result.tracks?.find(candidate => {
+      const other = candidate.info || {};
+      return other.uri !== failedUri
+        && String(other.identifier || '') !== failedId
+        && hasRelevantTokens(info.title, other.title);
+    });
+    if (track) {
+      track.userData = { ...track.userData, requesterName };
+    }
+    return track || null;
+  }
+  return null;
 }
 
 async function getSoundCloudFallback(seed, player) {

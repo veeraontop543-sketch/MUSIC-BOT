@@ -137,10 +137,12 @@ class GuildPlayer {
     this.onUpdate(this);
 
     const sourceName = String(track?.info?.sourceName || '').toLowerCase();
+    const provider = String(track?.userData?.provider || '').toLowerCase();
     const uri = String(track?.info?.uri || '');
     const isYouTube = sourceName === 'youtube' || /(?:youtube\.com|youtu\.be)/i.test(uri);
+    const recoverable = isYouTube || provider === 'jiosaavn';
     const tries = this._errorTries || 0;
-    if (!isYouTube || !this.lavalinkPlayer || this.pendingFallback || tries >= 2) {
+    if (!recoverable || !this.lavalinkPlayer || this.pendingFallback || tries >= 2) {
       if (view) this.onError(this, view, new Error(message));
       return Promise.resolve(null);
     }
