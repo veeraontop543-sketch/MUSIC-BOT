@@ -13,6 +13,7 @@ function trackView(track) {
     duration: info.isStream ? 0 : Number(info.duration) / 1000,
     thumbnail: info.artworkUrl || null,
     artist: info.author || 'Unknown',
+    source: info.sourceName || null,
     requester,
     requesterId: track.userData?.requesterId || track.requester?.id || null
   };

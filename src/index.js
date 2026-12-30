@@ -74,17 +74,27 @@ const clean = text => String(text).replace(/\[/g, '(').replace(/\]/g, ')').slice
 const accent = guildId => store.get(guildId).embedColor ?? 0x5865F2;
 const accent2 = guildId => store.get(guildId).emojiColor ?? accent(guildId);
 
-function embed(song, status, gifName, positionSec, color = 0x5865F2) {
-  const e = new EmbedBuilder().setColor(color).setTitle('MUSIC PANEL');
+// The panel reads like a now-playing card: author row, linked title, the
+// Source/Duration/Author bullets, requester line, a divider, then the last
+// action taken. Everything sits in the description so the order holds.
+function embed(song, status, gifName, color = 0x5865F2, player = null) {
+  const e = new EmbedBuilder().setColor(color).setAuthor({ name: '🎸 Now Playing' });
   if (song) {
-    e.setDescription(`🔍 [${clean(song.title)}](${song.url})`);
-    e.addFields(
-      { name: '👤 Requested By', value: song.requesterId ? `<@${song.requesterId}>` : String(song.requester || 'Unknown'), inline: true },
-      { name: '⏱️ Music Duration', value: friendlyDuration(song.duration), inline: true },
-      { name: '🎧 Music Author', value: String(song.artist || 'Unknown').slice(0, 100), inline: true }
-    );
+    const vol = Number(player?.lavalinkPlayer?.volume ?? player?._volume ?? 100);
+    const lines = [
+      `**[${clean(song.title)}](${song.url})**`,
+      '',
+      `• Source: __**${sourceLabel(song.source)}**__`,
+      `• Duration: __**${clockDuration(song.duration)}**__`,
+      `• Author: __**${clean(String(song.artist || 'Unknown')).slice(0, 100)}**__`,
+      '',
+      `Requested by ${song.requester || 'Unknown'} • Vol ${vol}`
+    ];
+    const action = player?.lastAction;
+    if (action?.label) lines.push('', '---', `ℹ️ **Recent Action:** ${action.label} • ${action.by}`);
+    e.setDescription(lines.join('\n').slice(0, 4000));
     if (song.thumbnail) e.setThumbnail(song.thumbnail);
-    if (status) e.setFooter({ text: status }).setTimestamp();
+    if (status) e.setFooter({ text: status });
   } else {
     e.setDescription(`${status || 'Queue finished'}\n\nUse /play to start music.`);
   }
@@ -100,41 +110,51 @@ function friendlyDuration(sec) {
   return m ? `${m}m ${s}s` : `${s}s`;
 }
 
-// Custom blue player icons (Discord application emojis).
-const PANEL_EMOJI = {
-  down: '<:voldown:1587160333301194782>',
-  back: '<:back:1587160304960413923>',
-  pause: '<:pause:1587160310299623554>',
-  resume: '<:resume:1587160320257040437>',
-  skip: '<:skip:1587160325050998966>',
-  up: '<:volup:1587160335717236757>',
-  shuffle: '<:shuffle:1587160322685542450>',
-  loop: '<:loop:1587160307737038929>',
-  stop: '<:stop:1587160327437426728>',
-  autoplay: '<:autoplay:1587160302909132921>',
-  playlist: '<:playlist:1587160312749101066>'
+// 5:28 / 1:05:28 — the clock style the panel shows for track length.
+function clockDuration(sec) {
+  if (!Number.isFinite(Number(sec)) || Number(sec) <= 0) return 'Live';
+  sec = Math.floor(Number(sec));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  const pad = n => String(n).padStart(2, '0');
+  return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
+// Lavalink source ids rendered as the label next to "Source:".
+const SOURCE_LABEL = {
+  jiosaavn: 'JioSaavn',
+  epidemic: 'Epidemic Sound',
+  youtube: 'YouTube',
+  ytmsearch: 'YouTube Music',
+  ytsearch: 'YouTube',
+  soundcloud: 'SoundCloud',
+  spotify: 'Spotify',
+  applemusic: 'Apple Music',
+  deezer: 'Deezer',
+  http: 'Direct',
+  local: 'Local File'
 };
 
+function sourceLabel(id) {
+  if (!id) return 'Unknown';
+  return SOURCE_LABEL[id] || id.charAt(0).toUpperCase() + id.slice(1);
+}
+
+// Two rows: transport on top, mode controls below. Stop is the only Danger
+// (red) button, everything else Secondary grey.
 function buttons(player) {
   const paused = Boolean(player?.lavalinkPlayer?.paused);
-  const button = (id, label, emoji) =>
-    new ButtonBuilder().setCustomId(id).setLabel(label).setEmoji(emoji).setStyle(ButtonStyle.Secondary);
+  const button = (id, label, style = ButtonStyle.Secondary) =>
+    new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style);
   return [
     new ActionRowBuilder().addComponents(
-      button('m_down', 'Down', PANEL_EMOJI.down),
-      button('m_back', 'Back', PANEL_EMOJI.back),
-      button('m_toggle', paused ? 'Resume' : 'Pause', paused ? PANEL_EMOJI.resume : PANEL_EMOJI.pause),
-      button('m_skip', 'Skip', PANEL_EMOJI.skip),
-      button('m_up', 'Up', PANEL_EMOJI.up)
+      button('m_prev', 'Prev'),
+      button('m_toggle', paused ? 'Resume' : 'Pause'),
+      button('m_skip', 'Next')
     ),
     new ActionRowBuilder().addComponents(
-      button('m_shuffle', 'Shuffle', PANEL_EMOJI.shuffle),
-      button('m_loop', 'Loop', PANEL_EMOJI.loop),
-      button('m_stop', 'Stop', PANEL_EMOJI.stop)
-    ),
-    new ActionRowBuilder().addComponents(
-      button('m_autoplay', 'AutoPlay', PANEL_EMOJI.autoplay),
-      button('m_playlist', 'Playlist', PANEL_EMOJI.playlist)
+      button('m_autoplay', 'AutoPlay'),
+      button('m_stop', 'Stop', ButtonStyle.Danger),
+      button('m_lyrics', 'Lyrics')
     )
   ];
 }
@@ -146,9 +166,8 @@ function playerMessage(player, status, canAttach = true) {
     player.gif = images.pickGif(player.guildId, player.gif);
   }
   const name = canAttach && player.gif ? 'player.gif' : null;
-  const positionSec = (player.lavalinkPlayer?.position || 0) / 1000;
   return {
-    embeds: [embed(player.current, status, name, positionSec, accent(player.guildId))],
+    embeds: [embed(player.current, status, name, accent(player.guildId), player)],
     components: buttons(player),
     files: name ? [new AttachmentBuilder(player.gif, { name })] : []
   };
@@ -208,8 +227,29 @@ function getPlayer(guildId) {
   return players.get(guildId);
 }
 
+// Display name for the panel's "Recent Action" line. Returns null for pure
+// lookups (lyrics, playlist) so they never overwrite a real player action.
+function actionLabel(action, player) {
+  switch (action) {
+    case 'skip': return 'Skip';
+    case 'toggle': return player?.lavalinkPlayer?.paused ? 'Resume' : 'Pause';
+    case 'pause': return 'Pause';
+    case 'resume': return 'Resume';
+    case 'stop': return 'Stop';
+    case 'prev': case 'previous': return 'Prev';
+    case 'back': return 'Restart';
+    case 'autoplay': return 'AutoPlay';
+    case 'loop': return 'Loop';
+    case 'shuffle': return 'Shuffle';
+    case 'up': return 'Volume +';
+    case 'down': return 'Volume -';
+    case 'volume': return 'Volume';
+    default: return null;
+  }
+}
+
 // Shared by slash commands and buttons. Returns the reply text, or a payload object.
-async function control(player, action) {
+async function control(player, action, user = null) {
   if (action === 'pause') {
     const ok = await player.pause();
     if (ok) updatePanel(player);
@@ -244,6 +284,41 @@ async function control(player, action) {
     if (!player.current) return 'Nothing is playing.';
     await player.lavalinkPlayer?.seek(0);
     return 'Restarted the track.';
+  }
+  // Prev jumps to the previous song in history, matching the /previous command.
+  if (action === 'prev') {
+    const hist = player.history;
+    const prev = hist[hist.length - 2] || hist[hist.length - 1];
+    if (!prev) return 'No previous song found.';
+    if (!player.lavalinkPlayer) return 'Join a voice channel first.';
+    const track = await media.getTrack(prev.url || prev.title, user || { username: 'Unknown' }, player.lavalinkPlayer);
+    if (player.lavalinkPlayer.queue.current) {
+      await player.lavalinkPlayer.queue.add(track, 0);
+      await player.skip();
+    } else {
+      await player.enqueue(track);
+    }
+    updatePanel(player);
+    return `⏮️ Playing **${clean(track.info.title)}**`;
+  }
+  // Same lrclib lookup as /lyrics, returned as an ephemeral button reply.
+  if (action === 'lyrics') {
+    if (!player.current) return 'Nothing is playing.';
+    const t = player.current;
+    let data = null;
+    try {
+      const res = await fetch(`https://lrclib.net/api/get?track_name=${encodeURIComponent(t.title)}&artist_name=${encodeURIComponent(t.artist)}`);
+      if (res.ok) data = await res.json();
+    } catch {}
+    if (!data) {
+      try {
+        const res = await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(`${t.title} ${t.artist}`)}&limit=1`);
+        if (res.ok) data = (await res.json())[0] || null;
+      } catch {}
+    }
+    const lyrics = data?.syncedLyrics || data?.plainLyrics;
+    if (!lyrics) return 'No lyrics found for this song.';
+    return `**${clean(t.title)}** — ${clean(t.artist)}\n\n${lyrics}`.slice(0, 1900);
   }
   if (action === 'shuffle') {
     const size = await player.shuffle();
@@ -763,11 +838,22 @@ async function onInteraction(interaction) {
         for (let i = 0; i < HELP.length; i += 6) lines.push(HELP.slice(i, i + 6).map(c => `\`/${c}\``).join('  '));
         return await interaction.reply({ flags: PRIVATE, content: `**All commands (${HELP.length})**\n${lines.join('\n')}` });
       }
-      const result = await control(getPlayer(interaction.guildId), interaction.customId.replace('m_', ''));
+      const player = getPlayer(interaction.guildId);
+      const action = interaction.customId.replace('m_', '');
+      const label = actionLabel(action, player);
+      if (label) player.lastAction = { label, by: interaction.user.username };
+      const result = await control(player, action, interaction.user);
+      // skip/loop/shuffle never repaint on their own, so refresh here to show
+      // the new Recent Action line.
+      if (label) updatePanel(player);
       const payload = typeof result === 'string' ? { flags: PRIVATE, content: result } : { ...result, flags: PRIVATE };
       await interaction.reply(payload);
     } else {
+      const player = players.get(interaction.guildId);
+      const label = player ? actionLabel(interaction.commandName, player) : null;
+      if (label) player.lastAction = { label, by: interaction.user.username };
       await run(slashContext(interaction));
+      if (label) updatePanel(player);
     }
   } catch (err) {
     console.error('[interaction] Failed:', err.message);
