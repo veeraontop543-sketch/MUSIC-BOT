@@ -5,7 +5,7 @@ const {
   AttachmentBuilder, REST, Routes
 } = require('discord.js');
 const media = require('./media');
-const { createHealthServer } = require('./healthServer');
+const { createHealthServer, setDeps } = require('./healthServer');
 const { createLavalinkManager } = require('./lavalink');
 const { startBundledLavalink } = require('./localLavalink');
 const { startNodeKeepalive } = require('./keepalive');
@@ -43,6 +43,7 @@ healthServer.listen(Number(process.env.PORT) || 10000, '0.0.0.0', () => {
 
 let client;   // created at startup, once we know which intents are allowed
 const players = new Map();
+setDeps({ getClient: () => client, getPlayers: () => players });
 
 function formatDuration(sec) {
   if (!Number.isFinite(Number(sec)) || Number(sec) <= 0) return 'Live / Unknown';

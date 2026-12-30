@@ -143,10 +143,65 @@ function readBody(req) {
   });
 }
 
+// Set by index.js so /diag/voice can read the live Discord client and players.
+const deps = { getClient: null, getPlayers: null };
+function setDeps(next) { Object.assign(deps, next); }
+
+function diagVoice() {
+  const client = deps.getClient && deps.getClient();
+  const players = deps.getPlayers && deps.getPlayers();
+  if (!client) return { error: 'client not ready' };
+  const out = { me: client.user ? { id: client.user.id, tag: client.user.tag } : null, guilds: [] };
+  for (const [guildId, guild] of client.guilds.cache) {
+    const voiceStates = guild.voiceStates.cache;
+    const botState = voiceStates.get(client.user?.id);
+    const channel = botState?.channelId ? guild.channels.cache.get(botState.channelId) : null;
+    const membersInChannel = channel
+      ? channel.members.filter(m => !m.user.bot).map(m => m.displayName)
+      : [];
+    const guildPlayer = players?.get(guildId);
+    const lava = guildPlayer?.lavalinkPlayer;
+    out.guilds.push({
+      guildId,
+      guildName: guild.name,
+      botInVoice: Boolean(botState?.channelId),
+      voiceChannelId: botState?.channelId || null,
+      voiceChannelName: channel?.name || null,
+      selfMute: Boolean(botState?.selfMute),
+      selfDeaf: Boolean(botState?.selfDeaf),
+      listeners: membersInChannel,
+      lava: lava ? {
+        voiceChannelId: lava.voiceChannelId || null,
+        connected: Boolean(lava.connected),
+        playing: Boolean(lava.playing),
+        paused: Boolean(lava.paused),
+        position: Number(lava.position ?? 0),
+        volume: Number(lava.volume ?? 100),
+        track: lava.queue.current?.info?.title || null,
+        trackSource: lava.queue.current?.info?.sourceName || null,
+        queueLen: lava.queue.tracks?.length ?? 0,
+        voiceState: lava.voice || null,
+        nodeConnected: Boolean(lava.node?.connected)
+      } : null
+    });
+  }
+  return out;
+}
+
 function createHealthServer() {
   return http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', 'http://localhost');
     const pathname = url.pathname;
+
+    if (pathname === '/diag/voice') {
+      if (!process.env.LAVALINK_PASSWORD || url.searchParams.get('key') !== process.env.LAVALINK_PASSWORD) {
+        res.writeHead(403).end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(diagVoice(), null, 2));
+      return;
+    }
 
     if (pathname.startsWith('/cipher/') && req.method === 'POST') {
       const body = await readBody(req);
@@ -293,4 +348,4 @@ function createHealthServer() {
   });
 }
 
-module.exports = { createHealthServer };
+module.exports = { createHealthServer, setDeps };
