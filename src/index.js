@@ -187,6 +187,7 @@ function getPlayer(guildId) {
   if (!players.has(guildId)) {
     const player = new GuildPlayer(guildId, client.lavalink, {
       onUpdate: updatePanel,
+      onEvent: pushEvent,
       onError: (p, track, err) => {
         p.textChannel?.send({
           content: `⚠️ Couldn't play **${clean(track.title)}**: ${err.message}`,

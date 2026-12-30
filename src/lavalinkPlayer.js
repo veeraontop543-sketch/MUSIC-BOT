@@ -22,12 +22,14 @@ class GuildPlayer {
   constructor(guildId, manager, {
     onUpdate = () => {},
     onError = () => {},
+    onEvent = () => {},
     canAutoplay = () => true
   } = {}) {
     this.guildId = guildId;
     this.manager = manager;
     this.onUpdate = onUpdate;
     this.onError = onError;
+    this.onEvent = onEvent;
     this.canAutoplay = canAutoplay;
     this.lavalinkPlayer = null;
     this._currentTrack = null;
@@ -102,46 +104,74 @@ class GuildPlayer {
     }
     if (textChannelId) this.lavalinkPlayer.textChannelId = textChannelId;
     this.onUpdate(this);
-    this._watchVoice(channel);
+    this._watchVoice();
   }
 
   // Koe can stall against Discord's media server while the gateway still looks
-  // fine, which leaves Lavalink decoding into silence for minutes. If the server
-  // does not report `connected` quickly, force a fresh voice-state exchange so
-  // Discord re-issues VOICE_SERVER_UPDATE instead of waiting on its own retry.
-  _watchVoice(channel) {
+  // fine, which leaves Lavalink decoding into silence. Leaving the channel to
+  // force a fresh handshake made it worse: Discord rotated the voice token
+  // mid-connect and Koe never recovered, so Lavalink wiped its voice state.
+  // The credentials are still valid — re-send them straight to Lavalink instead.
+  // No gateway churn, no token rotation, Koe just retries against the endpoint.
+  _watchVoice() {
     clearTimeout(this._voiceTimer);
     clearInterval(this._voicePoll);
     const startedAt = Date.now();
-    this._voicePoll = setInterval(() => {
-      if (!this.lavalinkPlayer?.connected) return;
-      const ms = Date.now() - startedAt;
+    // Koe normally links in 1-3s; past 4s it is stuck. Widening gaps keep
+    // hammering Lavalink down while still covering a slow media route.
+    const retriesAt = [4000, 8000, 13000];
+    let nextRetry = 0;
+
+    const done = () => {
       clearInterval(this._voicePoll);
       clearTimeout(this._voiceTimer);
       this._voicePoll = null;
       this._voiceTimer = null;
-      if (ms > 1500) console.log(`[voice:${this.guildId}] media link ready in ${ms}ms`);
+    };
+
+    this._voicePoll = setInterval(async () => {
+      const lp = this.lavalinkPlayer;
+      if (!lp) return done();
+      if (lp.connected) {
+        const ms = Date.now() - startedAt;
+        done();
+        if (ms > 1500) {
+          console.log(`[voice:${this.guildId}] media link ready in ${ms}ms`);
+          this.onEvent('voiceReady', { guildId: this.guildId, ms });
+        }
+        return;
+      }
+      const elapsed = Date.now() - startedAt;
+      if (nextRetry >= retriesAt.length || elapsed < retriesAt[nextRetry]) return;
+      nextRetry++;
+      const v = lp.voice;
+      if (!v?.token || !v?.endpoint || !v?.sessionId) {
+        console.warn(`[voice:${this.guildId}] no stored voice credentials to re-send`);
+        this.onEvent('voiceRetrySkipped', { guildId: this.guildId, ms: elapsed, attempt: nextRetry });
+        return;
+      }
+      console.warn(`[voice:${this.guildId}] no media link after ${elapsed}ms — re-sending voice state (${nextRetry}/${retriesAt.length})`);
+      this.onEvent('voiceRetry', { guildId: this.guildId, ms: elapsed, attempt: nextRetry });
+      try {
+        await lp.node.updatePlayer({
+          guildId: lp.guildId,
+          playerOptions: {
+            voice: { token: v.token, endpoint: v.endpoint, sessionId: v.sessionId, channelId: v.channelId }
+          }
+        });
+      } catch (err) {
+        console.warn(`[voice:${this.guildId}] voice re-send failed: ${err.message}`);
+        this.onEvent('voiceRetryFailed', { guildId: this.guildId, attempt: nextRetry, message: err.message });
+      }
     }, 200);
     this._voicePoll.unref?.();
-    this._voiceTimer = setTimeout(async () => {
-      clearInterval(this._voicePoll);
-      this._voicePoll = null;
-      this._voiceTimer = null;
-      if (!this.lavalinkPlayer || this.lavalinkPlayer.connected) return;
-      console.warn(`[voice:${this.guildId}] no media link after ${Date.now() - startedAt}ms — forcing voice re-handshake`);
-      try {
-        await this.lavalinkPlayer.disconnect(true);
-        // autoReconnect rejoins on the gateway's channel_id:null. Give it a
-        // beat, then rejoin explicitly if it did not pick up.
-        await new Promise(resolve => setTimeout(resolve, 1200));
-        if (this.lavalinkPlayer && !this.lavalinkPlayer.connected
-          && this.lavalinkPlayer.options?.voiceChannelId) {
-          await this.lavalinkPlayer.connect();
-        }
-      } catch (err) {
-        console.warn(`[voice:${this.guildId}] re-handshake failed: ${err.message}`);
-      }
-    }, 6000);
+
+    this._voiceTimer = setTimeout(() => {
+      if (this.lavalinkPlayer?.connected) return;
+      const ms = Date.now() - startedAt;
+      console.warn(`[voice:${this.guildId}] still no media link after ${ms}ms`);
+      this.onEvent('voiceStuck', { guildId: this.guildId, ms });
+    }, retriesAt[retriesAt.length - 1] + 2000);
     this._voiceTimer.unref?.();
   }
 
