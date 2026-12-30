@@ -122,7 +122,7 @@ async function runSearch(query, requester, player) {
     return result;
   }
 
-  const sources = query.source ? [query.source] : ['ytmsearch', 'ytsearch'];
+  const sources = query.source ? [query.source] : ['scsearch', 'ytmsearch', 'ytsearch'];
   if (sources.length === 1) {
     const [source] = sources;
     const result = await player.search({ ...query, source }, requester).catch(err => { throw normaliseSearchError(err); });

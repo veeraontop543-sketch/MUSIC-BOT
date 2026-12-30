@@ -30,7 +30,7 @@ test('text searches skip irrelevant tracks and fall back through available sourc
 
   const result = await media.getTrack('unique fallback query 2026', { username: 'tester' }, player);
 
-  assert.deepEqual(calls, ['ytmsearch', 'ytsearch']);
+  assert.deepEqual(calls, ['scsearch', 'ytmsearch', 'ytsearch']);
   assert.equal(result.info.title, 'Fallback query YouTube result');
   assert.equal(result.userData.requesterName, 'tester');
 });
@@ -47,7 +47,7 @@ test('text searches race every source and YouTube Music still wins its result', 
   const result = await media.getTrack('unique YouTube Music query 2026', { username: 'tester' }, player);
 
   // Sources race in parallel; every one of them is asked.
-  assert.deepEqual(calls, ['ytmsearch', 'ytsearch']);
+  assert.deepEqual(calls, ['scsearch', 'ytmsearch', 'ytsearch']);
   assert.equal(result.info.title, 'YouTube Music result');
 });
 
@@ -74,7 +74,7 @@ test('autoplay searches YouTube sources and excludes previously played tracks', 
     player
   );
 
-  assert.deepEqual(calls, ['ytmsearch', 'ytsearch']);
+  assert.deepEqual(calls, ['scsearch', 'ytmsearch', 'ytsearch']);
   assert.equal(next.info.title, 'New related track');
 });
 
@@ -144,10 +144,11 @@ test('node timeouts are retried and then reported as availability errors instead
     /Lavalink search timed out/
   );
   // Every attempt walks all sources before the error is surfaced.
+  // SoundCloud leads because YouTube search is IP-blocked on this host.
   assert.deepEqual(calls, [
-    'ytmsearch', 'ytsearch',
-    'ytmsearch', 'ytsearch',
-    'ytmsearch', 'ytsearch'
+    'scsearch', 'ytmsearch', 'ytsearch',
+    'scsearch', 'ytmsearch', 'ytsearch',
+    'scsearch', 'ytmsearch', 'ytsearch'
   ]);
 });
 

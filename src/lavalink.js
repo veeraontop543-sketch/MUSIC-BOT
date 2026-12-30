@@ -42,6 +42,12 @@ function createLavalinkManager(client, env = process.env) {
       defaultSearchPlatform: 'ytsearch',
       useUnresolvedData: true,
       onDisconnect: { autoReconnect: true, destroyPlayer: false }
+    },
+    advancedOptions: {
+      // Surface the library's built-in NO-AUDIO diagnostics on the "debug" event so
+      // /diag/botlog can show exactly why a voice update was dropped or not sent.
+      enableDebugEvents: true,
+      debugOptions: { noAudio: true }
     }
   });
 }

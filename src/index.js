@@ -43,7 +43,22 @@ healthServer.listen(Number(process.env.PORT) || 10000, '0.0.0.0', () => {
 
 let client;   // created at startup, once we know which intents are allowed
 const players = new Map();
-setDeps({ getClient: () => client, getPlayers: () => players });
+
+// Ring buffer of lavalink-client debug + lifecycle events and player state
+// transitions, exposed through /diag/botlog so voice problems can be read live.
+const botEvents = [];
+function pushEvent(type, data) {
+  botEvents.push({ at: new Date().toISOString(), type, ...data });
+  if (botEvents.length > 300) botEvents.shift();
+}
+let lastVoiceEndpoint = null;
+
+setDeps({
+  getClient: () => client,
+  getPlayers: () => players,
+  getBotEvents: () => botEvents,
+  getLastVoiceEndpoint: () => lastVoiceEndpoint
+});
 
 function formatDuration(sec) {
   if (!Number.isFinite(Number(sec)) || Number(sec) <= 0) return 'Live / Unknown';
@@ -843,7 +858,14 @@ async function createClient() {
   });
   client.lavalink = createLavalinkManager(client);
   client.on('raw', data => {
+    if (data?.t === 'VOICE_SERVER_UPDATE' && data.d?.endpoint) lastVoiceEndpoint = data.d.endpoint;
     client.lavalink.sendRawData(data).catch(err => console.warn('[lavalink] Could not forward Discord voice data:', err.message));
+  });
+  client.lavalink.on('debug', (name, data) => {
+    if (name === 'NoAudioDebug' || name === 'PlayerAutoReconnect' || name === 'FailedToConnectToNodes') {
+      pushEvent(`debug:${name}`, { state: data?.state, layer: data?.functionLayer, message: data?.message });
+      console.warn(`[noaudio] ${name}: ${data?.message}`);
+    }
   });
   client.lavalink.nodeManager.on('connect', node => {
     console.log(`[lavalink] Connected to node "${node.id}".`);
@@ -877,9 +899,16 @@ async function createClient() {
   client.lavalink.nodeManager.on('error', (node, err) => {
     console.error(`[lavalink:${node.id}] Node error:`, err.message);
   });
-  client.lavalink.on('trackStart', (lavaPlayer, track) => players.get(lavaPlayer.guildId)?.onTrackStart(track));
-  client.lavalink.on('trackEnd', (lavaPlayer) => players.get(lavaPlayer.guildId)?.onTrackEnd());
+  client.lavalink.on('trackStart', (lavaPlayer, track) => {
+    pushEvent('trackStart', { guildId: lavaPlayer.guildId, title: track?.info?.title, source: track?.info?.sourceName });
+    players.get(lavaPlayer.guildId)?.onTrackStart(track);
+  });
+  client.lavalink.on('trackEnd', (lavaPlayer, track) => {
+    pushEvent('trackEnd', { guildId: lavaPlayer.guildId, title: track?.info?.title });
+    players.get(lavaPlayer.guildId)?.onTrackEnd();
+  });
   client.lavalink.on('trackError', (lavaPlayer, track, payload) => {
+    pushEvent('trackError', { guildId: lavaPlayer.guildId, title: track?.info?.title, message: payload?.exception?.message || payload?.message });
     players.get(lavaPlayer.guildId)?.onTrackError(track, payload)
       .catch(err => console.warn(`[fallback:${lavaPlayer.guildId}] Could not recover track: ${err.message}`));
   });
@@ -890,14 +919,54 @@ async function createClient() {
   });
   client.lavalink.on('trackStuck', (lavaPlayer, track, payload) => {
     const threshold = payload?.thresholdMs || 10000;
+    pushEvent('trackStuck', { guildId: lavaPlayer.guildId, title: track?.info?.title, thresholdMs: threshold });
+    // Non-stop rule: if the next song is already queued, drop the stalled track and
+    // move on immediately rather than sitting through a recovery search.
+    if (lavaPlayer.queue.tracks.length > 0) {
+      console.warn(`[stream:${lavaPlayer.guildId}] Track stalled; skipping to next.`);
+      lavaPlayer.skip(0, false).catch(() => {});
+      return;
+    }
     players.get(lavaPlayer.guildId)?.onTrackError(track, {
       message: `Track got stuck (no audio for ${Math.round(threshold / 1000)}s).`
     }).catch(err => console.warn(`[fallback:${lavaPlayer.guildId}] Could not recover stuck track: ${err.message}`));
   });
   client.lavalink.on('queueEnd', (lavaPlayer, track) => {
+    pushEvent('queueEnd', { guildId: lavaPlayer.guildId, title: track?.info?.title });
     players.get(lavaPlayer.guildId)?.onQueueEnd(track)
       .catch(err => console.warn(`[autoplay:${lavaPlayer.guildId}]`, err.message));
   });
+
+  // Record a player sample whenever its voice/connection/playback signature changes.
+  // This pins down the exact moment voice is cleared or a connection flips.
+  const lastSignature = new Map();
+  setInterval(() => {
+    for (const [guildId, gp] of players) {
+      const lava = gp.lavalinkPlayer;
+      if (!lava) continue;
+      const sig = [
+        lava.connected, lava.playing, lava.paused,
+        lava.voice?.channelId || '', Boolean(lava.voice?.sessionId),
+        Boolean(lava.voice?.token), lava.voice?.endpoint || ''
+      ].join('|');
+      if (lastSignature.get(guildId) === sig) continue;
+      lastSignature.set(guildId, sig);
+      pushEvent('state', {
+        guildId,
+        connected: Boolean(lava.connected),
+        playing: Boolean(lava.playing),
+        paused: Boolean(lava.paused),
+        position: Number(lava.position ?? 0),
+        voiceChannelId: lava.voiceChannelId || null,
+        voice: lava.voice ? {
+          channelId: lava.voice.channelId || null,
+          sessionId: Boolean(lava.voice.sessionId),
+          token: Boolean(lava.voice.token),
+          endpoint: lava.voice.endpoint || null
+        } : null
+      });
+    }
+  }, 1000).unref?.();
   client.on(Events.InteractionCreate, onInteraction);
   client.on(Events.MessageCreate, onMessage);
   client.once(Events.ClientReady, onReady);

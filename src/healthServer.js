@@ -1,6 +1,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const dgram = require('node:dgram');
 
 function youtubeClient(name) {
   const clients = {
@@ -188,6 +189,125 @@ function diagVoice() {
   return out;
 }
 
+// --- Diagnostic probes -------------------------------------------------------
+// /diag/udptest answers the one question that decides whether "stuck" is a
+// network problem (Render can't reach Discord's media UDP / the source CDN) or a
+// code problem: can this process send and receive UDP at all?
+
+function udpProbe(host, port, payload, timeoutMs = 4000) {
+  return new Promise(resolve => {
+    const started = Date.now();
+    let socket;
+    try {
+      socket = dgram.createSocket('udp4');
+    } catch (err) {
+      resolve({ host, port, ok: false, error: `createSocket: ${err.message}`, ms: 0 });
+      return;
+    }
+    let settled = false;
+    const finish = result => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { socket.close(); } catch {}
+      resolve({ host, port, ms: Date.now() - started, ...result });
+    };
+    const timer = setTimeout(() => finish({ ok: false, error: `timeout ${timeoutMs}ms` }), timeoutMs);
+    socket.on('error', err => finish({ ok: false, error: err.code || err.message }));
+    socket.on('message', msg => finish({ ok: true, bytes: msg.length, replyHex: msg.subarray(0, 12).toString('hex') }));
+    socket.send(payload, port, host, err => {
+      if (err) finish({ ok: false, error: err.code || err.message });
+    });
+  });
+}
+
+// Minimal DNS A-record query — a reply proves generic UDP egress works.
+function dnsQueryPacket(name) {
+  const header = Buffer.alloc(12);
+  header.writeUInt16BE(0x4b1c, 0); // id
+  header.writeUInt16BE(0x0100, 2); // standard query, recursion desired
+  header.writeUInt16BE(1, 4);      // one question
+  const labels = [];
+  for (const label of name.split('.')) {
+    const part = Buffer.alloc(1 + label.length);
+    part[0] = label.length;
+    part.write(label, 1);
+    labels.push(part);
+  }
+  labels.push(Buffer.from([0]));
+  const tail = Buffer.alloc(4);
+  tail.writeUInt16BE(1, 0); // type A
+  tail.writeUInt16BE(1, 2); // class IN
+  return Buffer.concat([header, ...labels, tail]);
+}
+
+// Discord voice IP-discovery packet (type 1, 70 bytes). A type-2 reply means the
+// Discord media UDP path is reachable from this host — the thing Koe needs to
+// actually push audio.
+function discordIpDiscoveryPacket() {
+  const buf = Buffer.alloc(70);
+  buf.writeUInt16BE(1, 0);  // packet type: request
+  buf.writeUInt16BE(70, 2); // payload length
+  buf.writeUInt32BE(1, 4);  // ssrc
+  return buf;
+}
+
+function parseEndpoint(endpoint) {
+  if (!endpoint) return null;
+  const idx = endpoint.lastIndexOf(':');
+  const host = idx > 0 ? endpoint.slice(0, idx) : endpoint;
+  const port = idx > 0 ? Number(endpoint.slice(idx + 1)) : 443;
+  if (!host || !Number.isInteger(port) || port < 1 || port > 65535) return null;
+  return { host, port };
+}
+
+async function diagUdptest(url) {
+  const endpoint = url.searchParams.get('endpoint') || deps.getLastVoiceEndpoint?.() || null;
+  const target = parseEndpoint(endpoint);
+  const results = await Promise.all([
+    udpProbe('8.8.8.8', 53, dnsQueryPacket('example.com')),
+    udpProbe('1.1.1.1', 53, dnsQueryPacket('example.com')),
+    target
+      ? udpProbe(target.host, target.port, discordIpDiscoveryPacket())
+      : Promise.resolve({ host: null, port: null, skipped: 'no discord voice endpoint seen yet' })
+  ]);
+  const [dnsGoogle, dnsCloudflare, discord] = results;
+  return {
+    endpoint: target ? `${target.host}:${target.port}` : endpoint || null,
+    genericUdp: dnsGoogle.ok || dnsCloudflare.ok,
+    discordVoiceUdp: discord.ok ?? null,
+    results
+  };
+}
+
+function diagBotlog() {
+  const players = deps.getPlayers && deps.getPlayers();
+  const states = [];
+  if (players) {
+    for (const [guildId, gp] of players) {
+      const lava = gp.lavalinkPlayer;
+      if (!lava) continue;
+      states.push({
+        guildId,
+        connected: Boolean(lava.connected),
+        playing: Boolean(lava.playing),
+        paused: Boolean(lava.paused),
+        position: Number(lava.position ?? 0),
+        voiceChannelId: lava.voiceChannelId || null,
+        queueLen: lava.queue.tracks?.length ?? 0,
+        current: lava.queue.current?.info?.title || null,
+        voice: lava.voice || null,
+        nodeConnected: Boolean(lava.node?.connected)
+      });
+    }
+  }
+  return {
+    lastVoiceEndpoint: deps.getLastVoiceEndpoint?.() || null,
+    states,
+    events: deps.getBotEvents ? deps.getBotEvents() : []
+  };
+}
+
 function createHealthServer() {
   return http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', 'http://localhost');
@@ -200,6 +320,26 @@ function createHealthServer() {
       }
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(diagVoice(), null, 2));
+      return;
+    }
+
+    if (pathname === '/diag/udptest') {
+      if (!process.env.LAVALINK_PASSWORD || url.searchParams.get('key') !== process.env.LAVALINK_PASSWORD) {
+        res.writeHead(403).end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(await diagUdptest(url), null, 2));
+      return;
+    }
+
+    if (pathname === '/diag/botlog') {
+      if (!process.env.LAVALINK_PASSWORD || url.searchParams.get('key') !== process.env.LAVALINK_PASSWORD) {
+        res.writeHead(403).end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(diagBotlog(), null, 2));
       return;
     }
 

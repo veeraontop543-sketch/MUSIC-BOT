@@ -41,6 +41,9 @@ class GuildPlayer {
     this._volume = 100;
     this._errorTries = 0;
     this._errorResetTimer = null;
+    this._prefetchPromise = null;
+    this._lastPos = null;
+    this._stallSince = null;
     this.stopped = false;
     this.gif = null;
     this.gifSong = null;
@@ -127,6 +130,27 @@ class GuildPlayer {
       console.log(`[stream:${this.guildId}] Playing: ${view.title}`);
     }
     this.onUpdate(this);
+    this._prefetch();
+  }
+
+  // Resolve the next autoplay song WHILE the current one plays, so the queue is
+  // already stocked the moment the track ends. This removes the dead air between
+  // songs that used to appear while a search round-trip ran with silence behind it.
+  _prefetch() {
+    if (!this.autoplay || this.stopped || !this.lavalinkPlayer || this._prefetchPromise) return;
+    if (this.lavalinkPlayer.queue.tracks.length >= 2) return;
+    const seed = this.lavalinkPlayer.queue.current || this.lavalinkPlayer.queue.previous?.[0];
+    if (!seed) return;
+    this._prefetchPromise = media.getRelated(seed, this.history, this.lavalinkPlayer)
+      .then(async next => {
+        if (!next || this.stopped || !this.autoplay || !this.lavalinkPlayer) return;
+        if (this.lavalinkPlayer.queue.tracks.length >= 2) return;
+        next.userData = { ...next.userData, requesterName: 'Autoplay' };
+        await this.enqueue(next);
+        console.log(`[prefetch:${this.guildId}] Queued next: ${next.info.title}`);
+      })
+      .catch(err => console.warn(`[prefetch:${this.guildId}]`, err.message))
+      .finally(() => { this._prefetchPromise = null; });
   }
 
   onTrackEnd() {
@@ -191,6 +215,16 @@ class GuildPlayer {
     if (pendingFallback) {
       await pendingFallback.promise;
       if (pendingFallback.recovered) {
+        this.onUpdate(this);
+        return;
+      }
+    }
+    // If a prefetch is still resolving, wait for it — it may already be stocking
+    // the queue. Only fall through to a fresh search if it came up empty.
+    if (this._prefetchPromise) {
+      await this._prefetchPromise;
+      const lava = this.lavalinkPlayer;
+      if (lava && (lava.playing || lava.queue.current || lava.queue.tracks.length)) {
         this.onUpdate(this);
         return;
       }
