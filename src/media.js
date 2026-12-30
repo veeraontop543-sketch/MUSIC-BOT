@@ -1,9 +1,15 @@
 const { searchJiosaavn, decodeEntities: decodeEntitiesRaw } = require('./jiosaavn');
+const epidemicClient = require('./epidemic');
 
 const REUSE_MS = 60 * 60_000;
 const cache = new Map();
 let jiosaavnEnabled = true;
 const setJiosaavnEnabled = enabled => { jiosaavnEnabled = Boolean(enabled); };
+let epidemicEnabled = true;
+let epidemic = epidemicClient;
+const setEpidemicEnabled = enabled => { epidemicEnabled = Boolean(enabled); };
+// Tests swap in a fake catalog so no real Epidemic call is made.
+const setEpidemicClient = client => { epidemic = client; };
 const IS_YOUTUBE_LINK = /^https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)\//i;
 const IS_DIRECT_LINK = /^https?:\/\//i;
 const SEARCH_STOP_WORDS = new Set([
@@ -244,7 +250,14 @@ async function getTrack(query, requester, player) {
     try {
       track = await resolveJiosaavnTrack(jiosaavnQuery, requester, player, { maxTries: 2 });
     } catch (err) {
-      console.warn(`[search] JioSaavn unavailable (${err.message}); trying Lavalink search.`);
+      console.warn(`[search] JioSaavn unavailable (${err.message}); trying Epidemic Sound.`);
+    }
+  }
+  if (!track && jiosaavnQuery && epidemicEnabled) {
+    try {
+      track = await resolveEpidemicTrack(jiosaavnQuery, requester, player, { maxTries: 2 });
+    } catch (err) {
+      console.warn(`[search] Epidemic unavailable (${err.message}); trying Lavalink search.`);
     }
   }
   if (!track) {
@@ -266,6 +279,54 @@ const songKey = title => String(title).toLowerCase()
   .replace(/\([^)]*\)|\[[^\]]*\]/g, '')
   .replace(/[^\p{L}\p{M}\p{N}]/gu, '');
 
+// Loads one Epidemic track through Lavalink's plain HTTP source — the same
+// path JioSaavn uses — so no HLS client is needed on the node.
+async function loadEpidemicTrack(song, requester, player) {
+  if (player.node && !player.node.connected) {
+    throw new Error('The Lavalink node is disconnected. Wait for it to reconnect, then try again.');
+  }
+  const url = await epidemic.downloadUrl(song.id);
+  const result = await player.search(url, requester, true);
+  const track = result?.tracks?.[0];
+  if (!track?.info) throw new Error(`Could not resolve stream for ${song.title}.`);
+  track.info.title = song.title || track.info.title;
+  track.info.author = song.artist || track.info.author || 'Unknown';
+  if (song.durationMs) track.info.duration = song.durationMs;
+  if (song.image) track.info.artworkUrl = song.image;
+  track.userData = {
+    ...(track.userData || {}),
+    provider: 'epidemic',
+    epidemicId: song.id
+  };
+  return track;
+}
+
+// Picks the first Epidemic result that survives the caller's filters, trying a
+// couple of stream loads before giving up — mirrors resolveJiosaavnTrack.
+async function resolveEpidemicTrack(query, requester, player, {
+  excludeTitles = new Set(),
+  filter = null,
+  maxTries = 3
+} = {}) {
+  const songs = await epidemic.search(query);
+  let tries = 0;
+  let lastError = null;
+  for (const song of songs) {
+    if (excludeTitles.has(songKey(song.title))) continue;
+    if (filter && !filter(song)) continue;
+    if (tries >= maxTries) break;
+    tries++;
+    try {
+      return await loadEpidemicTrack(song, requester, player);
+    } catch (err) {
+      lastError = err;
+      console.warn(`[epidemic] Stream load failed for "${song.title}": ${err.message}`);
+    }
+  }
+  if (lastError && tries > 0) throw lastError;
+  return null;
+}
+
 async function getRelated(seed, history, player) {
   const info = seed?.info;
   if (!info?.title) return null;
@@ -281,6 +342,18 @@ async function getRelated(seed, history, player) {
       if (track) return track;
     } catch (err) {
       console.warn(`[autoplay] JioSaavn selection failed: ${err.message}`);
+    }
+  }
+  if (epidemicEnabled) {
+    try {
+      const track = await resolveEpidemicTrack(query, { username: 'Autoplay' }, player, {
+        excludeTitles: played,
+        filter: song => song.durationMs >= 60_000 && song.durationMs <= 600_000,
+        maxTries: 2
+      });
+      if (track) return track;
+    } catch (err) {
+      console.warn(`[autoplay] Epidemic selection failed: ${err.message}`);
     }
   }
   const result = await search({ query }, { username: 'Autoplay' }, player);
@@ -313,6 +386,20 @@ async function getFallbackTrack(seed, player) {
       console.warn(`[fallback] JioSaavn selection failed: ${err.message}`);
     }
   }
+  if (epidemicEnabled) {
+    try {
+      const alternative = await resolveEpidemicTrack(query, { username: requesterName }, player, {
+        excludeTitles: new Set([songKey(info.title)]),
+        maxTries: 2
+      });
+      if (alternative) {
+        alternative.userData = { ...alternative.userData, requesterName };
+        return alternative;
+      }
+    } catch (err) {
+      console.warn(`[fallback] Epidemic selection failed: ${err.message}`);
+    }
+  }
   if (!/^https?:\/\//.test(failedUri) || /youtu\.?be/i.test(failedUri) || info.sourceName === 'youtube') {
     const result = await search({ query }, { username: requesterName }, player);
     const track = result.tracks?.find(candidate => {
@@ -342,4 +429,13 @@ async function getSoundCloudFallback(seed, player) {
   return track || null;
 }
 
-module.exports = { getTrack, getRelated, getFallbackTrack, getSoundCloudFallback, setWakeRetryDelay, setJiosaavnEnabled };
+module.exports = {
+  getTrack,
+  getRelated,
+  getFallbackTrack,
+  getSoundCloudFallback,
+  setWakeRetryDelay,
+  setJiosaavnEnabled,
+  setEpidemicEnabled,
+  setEpidemicClient
+};

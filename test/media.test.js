@@ -5,6 +5,8 @@ const media = require('../src/media');
 // Retries exist for a cold node in production; tests do not need the production wait.
 media.setWakeRetryDelay(0);
 media.setJiosaavnEnabled(false);
+// Epidemic is off unless a test opts in with a fake catalog — no live API calls.
+media.setEpidemicEnabled(false);
 
 const track = (title, author, extra = {}) => ({
   info: {
@@ -164,4 +166,107 @@ test('search does not query a disconnected Lavalink node', async () => {
     /Lavalink node is disconnected/
   );
   assert.equal(searched, false);
+});
+
+const realEpidemic = require('../src/epidemic');
+function withEpidemic(fake, run) {
+  media.setEpidemicClient(fake);
+  media.setEpidemicEnabled(true);
+  return Promise.resolve()
+    .then(run)
+    .finally(() => {
+      media.setEpidemicEnabled(false);
+      media.setEpidemicClient(realEpidemic);
+    });
+}
+
+test('getTrack falls back to Epidemic Sound when JioSaavn has no copy', async () => {
+  const calls = [];
+  const fake = {
+    async search(term) {
+      calls.push(`search:${term}`);
+      return [{ id: 'ep-1', title: 'Fallback Beat', artist: 'Studio One', durationMs: 200_000, image: null }];
+    },
+    async downloadUrl(id) {
+      calls.push(`url:${id}`);
+      return 'https://cdn.example/fallback.mp3';
+    }
+  };
+  const player = {
+    node: { connected: true },
+    async search(query) {
+      calls.push(`lavalink:${query}`);
+      return { tracks: [track('Lavalink result')] };
+    }
+  };
+
+  await withEpidemic(fake, async () => {
+    const result = await media.getTrack('unknown song query 2026', { username: 'tester' }, player);
+    assert.equal(result.info.title, 'Fallback Beat');
+    assert.equal(result.info.author, 'Studio One');
+    assert.equal(result.userData.provider, 'epidemic');
+    assert.equal(result.userData.requesterName, 'tester');
+  });
+
+  // Epidemic answered before the Lavalink source race was ever reached.
+  assert.deepEqual(calls, [
+    'search:unknown song query 2026',
+    'url:ep-1',
+    'lavalink:https://cdn.example/fallback.mp3'
+  ]);
+});
+
+test('autoplay falls back to Epidemic when JioSaavn misses', async () => {
+  const fake = {
+    async search() {
+      return [{ id: 'ep-2', title: 'Neighbouring Tune', artist: 'Someone Else', durationMs: 180_000, image: null }];
+    },
+    async downloadUrl() { return 'https://cdn.example/neighbour.mp3'; }
+  };
+  const player = {
+    node: { connected: true },
+    async search(query) {
+      // Only the Epidemic stream URL resolves; source searches come back empty.
+      if (typeof query === 'string' && query.endsWith('.mp3')) return { tracks: [track('Loaded')] };
+      return { tracks: [] };
+    }
+  };
+
+  await withEpidemic(fake, async () => {
+    const next = await media.getRelated(
+      { info: { title: 'Seed song', author: 'Artist' } },
+      [{ title: 'Already played' }],
+      player
+    );
+    assert.equal(next.info.title, 'Neighbouring Tune');
+    assert.equal(next.userData.provider, 'epidemic');
+  });
+});
+
+test('playback fallback tries Epidemic when JioSaavn has no alternative', async () => {
+  const failedTrack = {
+    info: {
+      identifier: 'failed-id',
+      title: 'Broken Song',
+      author: 'Artist',
+      uri: 'https://cdn.example/broken.mp4',
+      sourceName: 'http'
+    },
+    userData: { requesterName: 'Music fan' }
+  };
+  const fake = {
+    async search() { return [{ id: 'ep-3', title: 'Replacement', artist: 'Other', durationMs: 150_000, image: null }]; },
+    async downloadUrl() { return 'https://cdn.example/replacement.mp3'; }
+  };
+  const player = {
+    node: { connected: true },
+    async search() { return { tracks: [track('Loaded replacement')] }; }
+  };
+
+  await withEpidemic(fake, async () => {
+    const fallback = await media.getFallbackTrack(failedTrack, player);
+    assert.equal(fallback.info.title, 'Replacement');
+    assert.equal(fallback.userData.requesterName, 'Music fan');
+    assert.equal(fallback.userData.provider, 'epidemic');
+  });
 });

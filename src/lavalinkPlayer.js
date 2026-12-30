@@ -102,6 +102,47 @@ class GuildPlayer {
     }
     if (textChannelId) this.lavalinkPlayer.textChannelId = textChannelId;
     this.onUpdate(this);
+    this._watchVoice(channel);
+  }
+
+  // Koe can stall against Discord's media server while the gateway still looks
+  // fine, which leaves Lavalink decoding into silence for minutes. If the server
+  // does not report `connected` quickly, force a fresh voice-state exchange so
+  // Discord re-issues VOICE_SERVER_UPDATE instead of waiting on its own retry.
+  _watchVoice(channel) {
+    clearTimeout(this._voiceTimer);
+    clearInterval(this._voicePoll);
+    const startedAt = Date.now();
+    this._voicePoll = setInterval(() => {
+      if (!this.lavalinkPlayer?.connected) return;
+      const ms = Date.now() - startedAt;
+      clearInterval(this._voicePoll);
+      clearTimeout(this._voiceTimer);
+      this._voicePoll = null;
+      this._voiceTimer = null;
+      if (ms > 1500) console.log(`[voice:${this.guildId}] media link ready in ${ms}ms`);
+    }, 200);
+    this._voicePoll.unref?.();
+    this._voiceTimer = setTimeout(async () => {
+      clearInterval(this._voicePoll);
+      this._voicePoll = null;
+      this._voiceTimer = null;
+      if (!this.lavalinkPlayer || this.lavalinkPlayer.connected) return;
+      console.warn(`[voice:${this.guildId}] no media link after ${Date.now() - startedAt}ms — forcing voice re-handshake`);
+      try {
+        await this.lavalinkPlayer.disconnect(true);
+        // autoReconnect rejoins on the gateway's channel_id:null. Give it a
+        // beat, then rejoin explicitly if it did not pick up.
+        await new Promise(resolve => setTimeout(resolve, 1200));
+        if (this.lavalinkPlayer && !this.lavalinkPlayer.connected
+          && this.lavalinkPlayer.options?.voiceChannelId) {
+          await this.lavalinkPlayer.connect();
+        }
+      } catch (err) {
+        console.warn(`[voice:${this.guildId}] re-handshake failed: ${err.message}`);
+      }
+    }, 6000);
+    this._voiceTimer.unref?.();
   }
 
   async enqueue(track) {
@@ -275,6 +316,10 @@ class GuildPlayer {
 
   async destroy() {
     this.stopped = true;
+    clearTimeout(this._voiceTimer);
+    clearInterval(this._voicePoll);
+    this._voiceTimer = null;
+    this._voicePoll = null;
     if (this.lavalinkPlayer) {
       await this.lavalinkPlayer.destroy('Leaving voice channel');
       this.lavalinkPlayer = null;
