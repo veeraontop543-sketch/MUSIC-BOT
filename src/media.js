@@ -12,6 +12,30 @@ const setEpidemicEnabled = enabled => { epidemicEnabled = Boolean(enabled); };
 const setEpidemicClient = client => { epidemic = client; };
 const IS_YOUTUBE_LINK = /^https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)\//i;
 const IS_DIRECT_LINK = /^https?:\/\//i;
+
+// YouTube titles are padded for SEO: "- Lyrical", "(Official Video)",
+// "| Channel | Artist". JioSaavn matches badly against that noise and hands
+// back an unrelated track, so reduce the title to just the song name before
+// it becomes a search query.
+const YT_NOISE_SUFFIX = /^(lyrical|lyrics|lyric video|video song|full song|official video|official audio|official music video|music video|audio|hd video|hd|video|extended|remix|status|ringtone|teaser|trailer|promo)$/i;
+
+function cleanSearchQuery(raw) {
+  if (!raw) return null;
+  let q = String(raw);
+  // "Song - Lyrical | Channel | Artist" → "Song - Lyrical"
+  q = q.split('|')[0];
+  // "(Official Video)" / "[Lyric Video]" → gone
+  q = q.replace(/[(\[](?:official\s+)?(?:music\s+)?(?:lyric\s+)?(?:video|audio|song)[)\]]/gi, ' ');
+  // Peel trailing "- <noise>" segments, but never past a real subtitle:
+  // "Jai Ho - Slumdog Millionaire" keeps both halves.
+  for (;;) {
+    const m = q.match(/\s+[-–—]\s+(.+)$/);
+    if (!m || !YT_NOISE_SUFFIX.test(m[1].trim())) break;
+    q = q.slice(0, m.index);
+  }
+  q = q.replace(/\s+/g, ' ').trim();
+  return q || null;
+}
 const SEARCH_STOP_WORDS = new Set([
   'and', 'audio', 'cover', 'feat', 'from', 'full', 'hd', 'lyrics', 'lyrical', 'music',
   'official', 'original', 'remix', 'song', 'the', 'video', 'version', 'with'
@@ -236,8 +260,14 @@ async function getTrack(query, requester, player) {
     jiosaavnQuery = await spotifySearch(query);
     target = { query: jiosaavnQuery };
   } else if (IS_YOUTUBE_LINK.test(query)) {
-    jiosaavnQuery = await youtubeLinkTitle(query);
-    target = query;
+    const title = await youtubeLinkTitle(query);
+    jiosaavnQuery = cleanSearchQuery(title);
+    // No title means nothing searchable: YouTube itself is unreachable from
+    // this host and Lavalink's YouTube source is off, so fail fast rather
+    // than grind a URL that can never load.
+    if (!jiosaavnQuery) throw new Error('Could not read that YouTube link. Paste the song name instead.');
+    // Search the cleaned title as text — the raw URL can never resolve here.
+    target = { query: jiosaavnQuery };
   } else if (IS_DIRECT_LINK.test(query)) {
     target = query;
   } else {
@@ -434,6 +464,7 @@ module.exports = {
   getRelated,
   getFallbackTrack,
   getSoundCloudFallback,
+  cleanSearchQuery,
   setWakeRetryDelay,
   setJiosaavnEnabled,
   setEpidemicEnabled,
