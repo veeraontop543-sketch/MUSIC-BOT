@@ -104,6 +104,43 @@ function applyPresence() {
   return client.user.setPresence({ status: profile.status, activities });
 }
 
+// Custom emoji (<a:name:id>) cannot render in a custom status or in a bot
+// message — Discord shows the raw markup, or :name: when the emoji's guild
+// isn't reachable. Swap them for a unicode emoji when the name is known,
+// otherwise drop them so the note stays readable.
+const CUSTOM_EMOJI = /<a?:([A-Za-z0-9_+-]+):\d+>/g;
+const EMOJI_ALIAS = {
+  heart: '❤️', red_heart: '❤️', sparkling_heart: '💖', two_hearts: '💕', heartpulse: '💓',
+  fire: '🔥', flame: '🔥', sparkles: '✨', sparkle: '✨', star: '⭐', star2: '⭐',
+  sunglasses: '😎', smile: '😄', grin: '😀', joy: '😂', wink: '😉', cry: '😢',
+  wave: '👋', thumbsup: '👍', '+1': '👍', ok_hand: '👌', pray: '🙏', muscle: '💪',
+  rocket: '🚀', zap: '⚡', lightning: '⚡', boom: '💥', clash: '💥',
+  music: '🎵', notes: '🎶', guitar: '🎸', headphone: '🎧', drum: '🥁', musical_note: '🎵',
+  crown: '👑', gem: '💎', diamond: '💎', trophy: '🏆', medal: '🏅',
+  check: '✅', white_check_mark: '✅', x: '❌', cross: '❌', warning: '⚠️',
+  hundred: '💯', eyes: '👀', brain: '🧠', skull: '💀', ghost: '👻',
+  robot: '🤖', alien: '👽', rainbow: '🌈', sun: '☀️', moon: '🌙',
+  lock: '🔒', key: '🔑', shield: '🛡️', sword: '⚔️', dart: '🎯',
+  bug: '🐛', seedling: '🌱', flower: '🌸', rose: '🌹', clover: '🍀',
+  bell: '🔔', megaphone: '📣', balloon: '🎁', gift: '🎁', cookie: '🍪',
+  coffee: '☕', pizza: '🍕', cake: '🎂', beer: '🍺', cocktail: '🍸'
+};
+
+function resolveCustomEmoji(raw) {
+  const dropped = [];
+  let text = String(raw || '').replace(CUSTOM_EMOJI, (full, name) => {
+    const alias = EMOJI_ALIAS[name.toLowerCase()];
+    if (alias) return alias;
+    dropped.push(name);
+    return '';
+  }).trim();
+  // Removing an emoji from mid-sentence leaves a double space behind. Only
+  // collapse when something was actually dropped, so intentional spacing in
+  // the note survives.
+  if (dropped.length) text = text.replace(/ {2,}/g, ' ');
+  return { text, dropped };
+}
+
 // The panel reads like a now-playing card: author row, linked title, the
 // Source/Duration/Author bullets, requester line, a divider, then the last
 // action taken. Everything sits in the description so the order holds.
@@ -583,6 +620,19 @@ async function run(ctx) {
         await applyPresence();
         return ctx.reply('Note cleared.');
       }
+      // Custom emoji come through as <a:name:id>, which a custom status can't
+      // render — resolve them before they reach the presence payload.
+      const rt = resolveCustomEmoji(text);
+      const re = resolveCustomEmoji(emoji);
+      text = rt.text;
+      emoji = re.text;
+      const dropped = [...rt.dropped, ...re.dropped];
+      if (!text && !emoji) {
+        profile.note = null;
+        profile.noteEmoji = '';
+        await applyPresence();
+        return ctx.reply('Note cleared — that emoji has no unicode equivalent.');
+      }
       if (!emoji) {
         // Split a leading emoji off so it renders as the bubble's icon.
         const m = text.match(/^(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)\s*/u);
@@ -592,7 +642,9 @@ async function run(ctx) {
       profile.noteEmoji = text ? emoji : '';
       await applyPresence();
       const shown = [profile.noteEmoji, profile.note].filter(Boolean).join(' ');
-      return ctx.reply(`Note set to **${shown}**.`);
+      return ctx.reply(dropped.length
+        ? `Note set to **${shown}**. No unicode equivalent for: ${dropped.map(d => `:${d}:`).join(', ')}`
+        : `Note set to **${shown}**.`);
     }
     case 'setprefix': {
       const value = ctx.query;
