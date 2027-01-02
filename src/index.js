@@ -15,6 +15,8 @@ const store = require('./store');
 const images = require('./images');
 const filters = require('./filters');
 const playlists = require('./playlists');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const TOKEN = process.env.DISCORD_TOKEN?.trim();
 const DEFAULT_PREFIX = process.env.PREFIX?.trim() || '/';
@@ -96,12 +98,44 @@ const accent2 = guildId => store.get(guildId).emojiColor ?? accent(guildId);
 // Bot profile state. setPresence replaces the WHOLE presence, so status and
 // note are kept here and re-applied together — otherwise clearing the note
 // would wipe "Listening to /play" too.
-const profile = { status: PresenceUpdateStatus.Online, note: null, noteEmoji: '' };
+//
+// Saved to data/profile.json so a restart doesn't drop the note. The defaults
+// live in code because a fresh deploy wipes data/ — without them the note
+// would vanish on every push.
+const DEFAULT_PROFILE = { status: PresenceUpdateStatus.Online, note: 'Developed by kenzox4yuga', noteEmoji: '✅' };
+const PROFILE_FILE = path.join(store.DATA_DIR, 'profile.json');
+const profile = { ...DEFAULT_PROFILE };
+
+try {
+  const saved = JSON.parse(fs.readFileSync(PROFILE_FILE, 'utf8'));
+  if (saved && typeof saved === 'object') Object.assign(profile, saved);
+} catch { /* no file yet — keep the defaults */ }
+
+function saveProfile() {
+  try {
+    fs.mkdirSync(store.DATA_DIR, { recursive: true });
+    fs.writeFileSync(`${PROFILE_FILE}.tmp`, JSON.stringify(profile, null, 2));
+    fs.renameSync(`${PROFILE_FILE}.tmp`, PROFILE_FILE);
+  } catch (err) {
+    console.warn('[profile] could not save:', err.message);
+  }
+}
 
 function applyPresence() {
   const activities = [{ name: '/play', type: ActivityType.Listening }];
-  if (profile.note) activities.push({ type: ActivityType.Custom, name: profile.noteEmoji || '', state: profile.note });
-  return client.user.setPresence({ status: profile.status, activities });
+  if (profile.note) {
+    // Discord renders type 4 as `{emoji} {state}` and a bot may only set
+    // name/state/type/url — so the emoji rides in `name`. An empty `name` is
+    // dropped by the gateway, which is why a text-only note never showed.
+    activities.push({
+      type: ActivityType.Custom,
+      name: profile.noteEmoji || DEFAULT_PROFILE.noteEmoji,
+      state: profile.note,
+    });
+  }
+  const sent = client.user.setPresence({ status: profile.status, activities });
+  saveProfile();
+  return sent;
 }
 
 // Custom emoji (<a:name:id>) cannot render in a custom status or in a bot
