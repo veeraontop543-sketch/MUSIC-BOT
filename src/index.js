@@ -240,25 +240,49 @@ function sourceLabel(id) {
   return SOURCE_LABEL[id] || id.charAt(0).toUpperCase() + id.slice(1);
 }
 
-// Unicode icons are the bot-wide default. Custom emoji are scoped to the guild
-// they were uploaded in — in a server that doesn't own them they render as
-// literal `<a:name:id>` text (your panel guild has zero emoji of its own), so
-// they'd break the moment the panel moves. Unicode renders everywhere with no
-// server dependency, and it matches the ✅ / 🔴 reference style.
+// Application emoji: uploaded to the bot's own application, so they render in
+// every guild the bot joins. No server owns them — a guild-scoped emoji would
+// show up as literal `<a:name:id>` text the moment the panel moved, but these
+// are bot assets, not server assets. The white pack; replacing one means
+// re-uploading it on the app and updating the id here.
+const E = (name, id) => `<a:${name}:${id}>`;
 const ICON = {
-  prev: '⏮️',
-  previous: '⏮️',
-  toggle: '⏸️',
-  pause: '⏸️',
-  resume: '▶️',
-  skip: '⏭️',
-  next: '⏭️',
-  autoplay: '🔁',
-  loop: '🔁',
-  stop: '⏹️',
-  lyrics: '📝',
-  on: '✅',
-  off: '🔴',
+  // transport
+  prev: E('prev', '1588934421699104930'),
+  previous: E('prev', '1588934421699104930'),
+  toggle: E('pause', '1588934785617629204'),
+  pause: E('pause', '1588934785617629204'),
+  resume: E('play', '1588934415021637814'),
+  skip: E('skip', '1588934804085411963'),
+  next: E('next', '1588934395811725435'),
+  skipto: E('next', '1588934395811725435'),
+  stop: E('stop', '1588934812109119498'),
+  replay: E('replay', '1588934435393241119'),
+  back: E('rewind10', '1588934442401927453'),
+  forward10: E('forward10', '1588934359522615306'),
+  rewind10: E('rewind10', '1588934442401927453'),
+  // modes
+  autoplay: E('autoplay', '1588934767418548355'),
+  loop: E('loop', '1588934775589179567'),
+  loop_one: E('loop_one', '1588934376937492705'),
+  shuffle: E('shuffle', '1588934794773921792'),
+  lyrics: E('lyrics', '1588934383740395530'),
+  // queue & library
+  queue: E('queue', '1588934428661387415'),
+  playlist: E('queue', '1588934428661387415'),
+  favorite: E('favorite', '1588934352341831731'),
+  search: E('search', '1588934448546844857'),
+  nowplaying: E('nowplaying', '1588934403109814420'),
+  seek: E('nowplaying', '1588934403109814420'),
+  // volume & session
+  down: E('volume_down', '1588934473376866505'),
+  up: E('volume_up', '1588934480121430107'),
+  volume: E('volume_up', '1588934480121430107'),
+  mute: E('mute', '1588934389042257952'),
+  leave: E('leave', '1588934366036230204'),
+  // state flags for autoplay / loop replies
+  on: E('play', '1588934415021637814'),
+  off: E('stop', '1588934812109119498'),
 };
 
 // Two rows: transport on top, mode controls below. Stop is the only Danger
@@ -271,7 +295,7 @@ function buttons(player) {
     new ActionRowBuilder().addComponents(
       button('m_prev', `${ICON.prev} Prev`),
       button('m_toggle', `${paused ? ICON.resume : ICON.pause} ${paused ? 'Resume' : 'Pause'}`),
-      button('m_skip', `${ICON.skip} Next`)
+      button('m_skip', `${ICON.next} Next`)
     ),
     new ActionRowBuilder().addComponents(
       button('m_autoplay', `${ICON.autoplay} AutoPlay`),
@@ -399,9 +423,16 @@ function actionLabel(action, player) {
 // that action's animated icon without touching each return site.
 async function control(player, action, user = null) {
   const result = await controlBody(player, action, user);
-  const icon = action === 'autoplay' || action === 'loop'
-    ? (player?.[action === 'loop' ? 'loop' : 'autoplay'] ? ICON.on : ICON.off)
-    : ICON[action];
+  let icon;
+  if (action === 'autoplay' || action === 'loop') {
+    icon = player?.[action === 'loop' ? 'loop' : 'autoplay'] ? ICON.on : ICON.off;
+  } else if (action === 'toggle') {
+    // After the toggle the panel state has already flipped, so read it back —
+    // "Paused." gets the pause icon, "Resumed." gets the play icon.
+    icon = player?.lavalinkPlayer?.paused ? ICON.pause : ICON.resume;
+  } else {
+    icon = ICON[action];
+  }
   if (!icon || typeof result !== 'string') return result;
   return `${icon} ${result}`;
 }
