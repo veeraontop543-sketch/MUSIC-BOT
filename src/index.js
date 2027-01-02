@@ -1349,9 +1349,12 @@ async function onReady() {
   // The first presence frame can race READY and get dropped. Send it again once
   // the gateway has settled so the profile keeps "Listening to /play".
   setTimeout(() => {
-    applyPresence()
-      .then(() => console.log('[presence] re-asserted after ready'))
-      .catch(err => console.error('[presence] re-assert failed:', err.message));
+    try {
+      applyPresence();
+      console.log('[presence] re-asserted after ready');
+    } catch (err) {
+      console.error('[presence] re-assert failed:', err.message);
+    }
   }, 5000);
   if (!client.lavalink.useable) {
     console.error('[lavalink] No audio node is available. Check LAVALINK_HOST, LAVALINK_PORT, LAVALINK_PASSWORD and LAVALINK_SECURE.');
