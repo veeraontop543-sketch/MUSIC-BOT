@@ -1332,10 +1332,23 @@ async function onReady() {
   console.log(`✅ Logged in as ${client.user.tag}`);
   try {
     await applyPresence();
+    const shown = (client.user.presence?.activities || []).map(a => `${a.type}:${a.name}`).join(', ');
+    console.log(`[presence] applied -> ${shown || '(none)'}`);
+  } catch (err) {
+    console.error('[presence] could not apply:', err.message);
+  }
+  try {
     await client.lavalink.init(client.user);
   } catch (err) {
     console.error('[lavalink] Could not initialize the audio node:', err.message);
   }
+  // The first presence frame can race READY and get dropped. Send it again once
+  // the gateway has settled so the profile keeps "Listening to /play".
+  setTimeout(() => {
+    applyPresence()
+      .then(() => console.log('[presence] re-asserted after ready'))
+      .catch(err => console.error('[presence] re-assert failed:', err.message));
+  }, 5000);
   if (!client.lavalink.useable) {
     console.error('[lavalink] No audio node is available. Check LAVALINK_HOST, LAVALINK_PORT, LAVALINK_PASSWORD and LAVALINK_SECURE.');
   }
