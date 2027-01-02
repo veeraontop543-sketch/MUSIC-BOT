@@ -343,6 +343,16 @@ function createHealthServer() {
       return;
     }
 
+    if (pathname === '/diag/panel') {
+      if (!process.env.LAVALINK_PASSWORD || url.searchParams.get('key') !== process.env.LAVALINK_PASSWORD) {
+        res.writeHead(403).end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ panel: deps.getLastPanel?.() ?? null }, null, 2));
+      return;
+    }
+
     if (pathname.startsWith('/cipher/') && req.method === 'POST') {
       const body = await readBody(req);
       const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;

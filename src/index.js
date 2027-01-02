@@ -52,12 +52,31 @@ function pushEvent(type, data) {
   if (botEvents.length > 300) botEvents.shift();
 }
 let lastVoiceEndpoint = null;
+// Last panel payload actually handed to Discord, so /diag/panel can show what
+// the message contains instead of guessing from the outside.
+let lastPanel = null;
+function snapshotPanel(guildId, channelId, mode, payload) {
+  try {
+    lastPanel = {
+      at: new Date().toISOString(),
+      guildId,
+      channelId,
+      mode,
+      embed: payload.embeds?.[0]?.data ?? null,
+      rows: (payload.components || []).map(r => (r.components || []).map(c => c.data)),
+      files: (payload.files || []).map(f => ({ name: f.name, type: typeof f.attachment }))
+    };
+  } catch (err) {
+    lastPanel = { at: new Date().toISOString(), error: err.message };
+  }
+}
 
 setDeps({
   getClient: () => client,
   getPlayers: () => players,
   getBotEvents: () => botEvents,
-  getLastVoiceEndpoint: () => lastVoiceEndpoint
+  getLastVoiceEndpoint: () => lastVoiceEndpoint,
+  getLastPanel: () => lastPanel
 });
 
 function formatDuration(sec) {
@@ -191,9 +210,13 @@ function updatePanel(player) {
       player.panel = null;
     }
     const sameSong = player.panelSong === player.current;
-    if (player.panel?.channelId === channel.id && (!settings.announce || sameSong)) {
+    // Same song: refresh in place. New song: fall through and post a fresh
+    // panel at the bottom, so the now-playing card always returns with the
+    // next track instead of staying pinned wherever the old one was.
+    if (player.panel?.channelId === channel.id && sameSong) {
       try {
         await player.panel.edit({ ...payload, attachments: [] });
+        snapshotPanel(player.guildId, channel.id, 'edit', payload);
         pushEvent('panelEdited', { guildId: player.guildId, channelId: channel.id });
         return;
       } catch (err) {
@@ -201,13 +224,14 @@ function updatePanel(player) {
         player.panel = null;
       }
     }
-    // /announce deletes the old panel and posts a fresh one on every song change.
-    if (settings.announce && player.panel) {
+    // New song (or /announce): drop the old panel and post a fresh one.
+    if (player.panel) {
       try { await player.panel.delete(); } catch {}
       player.panel = null;
     }
     player.panel = await channel.send(payload);
     player.panelSong = player.current;
+    snapshotPanel(player.guildId, channel.id, 'send', payload);
     pushEvent('panelSent', {
       guildId: player.guildId,
       channelId: channel.id,
@@ -407,8 +431,8 @@ async function playTrackList(ctx, player, tracks, shuffle = false) {
   if (!tracks?.length) throw new Error('That playlist is empty.');
   const voice = voiceFor(ctx);
   await ctx.defer();
-  await player.connect(voice, ctx.channel.id);
   player.textChannel = ctx.channel;
+  await player.connect(voice, ctx.channel.id);
   let list = tracks.map(t => ({
     ...t,
     userData: { ...(t.userData || {}), requesterName: ctx.user.username, requesterId: ctx.user.id }
@@ -483,6 +507,7 @@ async function run(ctx) {
     case 'join': {
       const voice = voiceFor(ctx);
       await ctx.defer();
+      player.textChannel = ctx.channel;
       await player.connect(voice, ctx.channel.id);
       if (store.get(guildId).stay) store.set(guildId, { stay: voice.id });
       return ctx.reply(`Joined **${voice.name}**.`, true);
@@ -494,6 +519,7 @@ async function run(ctx) {
       }
       const voice = voiceFor(ctx);
       await ctx.defer();
+      player.textChannel = ctx.channel;
       await player.connect(voice, ctx.channel.id);
       store.set(guildId, { stay: voice.id });
       return ctx.reply(`24/7 mode is ON in **${voice.name}**.`, true);
