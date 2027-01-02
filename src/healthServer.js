@@ -353,6 +353,31 @@ function createHealthServer() {
       return;
     }
 
+    if (pathname === '/diag/commands') {
+      if (!process.env.LAVALINK_PASSWORD || url.searchParams.get('key') !== process.env.LAVALINK_PASSWORD) {
+        res.writeHead(403).end();
+        return;
+      }
+      try {
+        const client = deps.getClient?.();
+        const fetched = await client?.application?.commands?.fetch();
+        const names = fetched ? [...fetched.values()].map(c => c.name).sort() : [];
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({
+          count: names.length,
+          hasSetnote: names.includes('setnote'),
+          hasSetavatar: names.includes('setavatar'),
+          hasSetbanner: names.includes('setbanner'),
+          hasSetstatus: names.includes('setstatus'),
+          names
+        }, null, 2));
+      } catch (err) {
+        res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: err.message }));
+      }
+      return;
+    }
+
     if (pathname.startsWith('/cipher/') && req.method === 'POST') {
       const body = await readBody(req);
       const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
