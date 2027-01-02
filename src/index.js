@@ -240,25 +240,25 @@ function sourceLabel(id) {
   return SOURCE_LABEL[id] || id.charAt(0).toUpperCase() + id.slice(1);
 }
 
-// Animated icons for the panel buttons and control replies. Custom emoji only
-// resolve inside guilds the bot belongs to, so these come from the owner
-// servers — swapping one means editing this map. The note bubble can't use
-// them: Discord strips the emoji object from bot presence payloads, so that
-// one stays unicode.
+// Unicode icons are the bot-wide default. Custom emoji are scoped to the guild
+// they were uploaded in — in a server that doesn't own them they render as
+// literal `<a:name:id>` text (your panel guild has zero emoji of its own), so
+// they'd break the moment the panel moves. Unicode renders everywhere with no
+// server dependency, and it matches the ✅ / 🔴 reference style.
 const ICON = {
-  prev: '<a:Arrow:1577715711198109736>',
-  previous: '<a:Arrow:1577715711198109736>',
-  toggle: '<a:blinking:1577715639626367027>',
-  pause: '<a:blinking:1577715639626367027>',
-  resume: '<a:blinking:1577715639626367027>',
-  skip: '<a:Dil_Arrow:1577715734409121874>',
-  next: '<a:Dil_Arrow:1577715734409121874>',
-  autoplay: '<a:4evr:1579904754312814662>',
-  loop: '<a:4evr:1579904754312814662>',
-  stop: '<a:cat_makeitstop:1579904730396762133>',
-  lyrics: '<a:chat:1568589259915399198>',
-  on: '<a:GREEN:1579904637551517728>',
-  off: '<a:RED:1579904879600865311>',
+  prev: '⏮️',
+  previous: '⏮️',
+  toggle: '⏸️',
+  pause: '⏸️',
+  resume: '▶️',
+  skip: '⏭️',
+  next: '⏭️',
+  autoplay: '🔁',
+  loop: '🔁',
+  stop: '⏹️',
+  lyrics: '📝',
+  on: '✅',
+  off: '🔴',
 };
 
 // Two rows: transport on top, mode controls below. Stop is the only Danger
@@ -270,7 +270,7 @@ function buttons(player) {
   return [
     new ActionRowBuilder().addComponents(
       button('m_prev', `${ICON.prev} Prev`),
-      button('m_toggle', `${ICON.toggle} ${paused ? 'Resume' : 'Pause'}`),
+      button('m_toggle', `${paused ? ICON.resume : ICON.pause} ${paused ? 'Resume' : 'Pause'}`),
       button('m_skip', `${ICON.skip} Next`)
     ),
     new ActionRowBuilder().addComponents(
