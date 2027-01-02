@@ -179,7 +179,10 @@ function updatePanel(player) {
     const settings = store.get(player.guildId);
     const stored = settings.channel && client.channels.cache.get(settings.channel);
     const channel = stored || player.textChannel;
-    if (!channel) return;
+    if (!channel) {
+      pushEvent('panelNoChannel', { guildId: player.guildId, setchannel: settings.channel || null });
+      return;
+    }
     const canAttach = channel.permissionsFor?.(client.user)?.has(PermissionFlagsBits.AttachFiles) ?? true;
     const payload = playerMessage(player, undefined, canAttach);
     // Panel moved to another channel (/setchannel): drop the old message.
@@ -189,7 +192,14 @@ function updatePanel(player) {
     }
     const sameSong = player.panelSong === player.current;
     if (player.panel?.channelId === channel.id && (!settings.announce || sameSong)) {
-      try { await player.panel.edit({ ...payload, attachments: [] }); return; } catch { player.panel = null; }
+      try {
+        await player.panel.edit({ ...payload, attachments: [] });
+        pushEvent('panelEdited', { guildId: player.guildId, channelId: channel.id });
+        return;
+      } catch (err) {
+        pushEvent('panelEditFailed', { guildId: player.guildId, message: err.message });
+        player.panel = null;
+      }
     }
     // /announce deletes the old panel and posts a fresh one on every song change.
     if (settings.announce && player.panel) {
@@ -198,7 +208,16 @@ function updatePanel(player) {
     }
     player.panel = await channel.send(payload);
     player.panelSong = player.current;
-  }).catch(err => console.warn('[panel] Could not update the player message:', err.message));
+    pushEvent('panelSent', {
+      guildId: player.guildId,
+      channelId: channel.id,
+      rows: payload.components.length,
+      buttons: payload.components.reduce((n, row) => n + row.components.length, 0)
+    });
+  }).catch(err => {
+    pushEvent('panelError', { guildId: player.guildId, message: err.message });
+    console.warn('[panel] Could not update the player message:', err.message);
+  });
   return player.panelJob;
 }
 
@@ -434,8 +453,10 @@ async function run(ctx) {
       const voice = voiceFor(ctx);
       if (!ctx.query) return ctx.reply('Type a song name or link.');
       await ctx.defer();
-      await player.connect(voice, ctx.channel.id);
+      // Set the text channel BEFORE connecting: connect() fires onUpdate, and
+      // updatePanel silently no-ops when it has no channel to post to.
       player.textChannel = ctx.channel;
+      await player.connect(voice, ctx.channel.id);
       const track = await media.getTrack(ctx.query, ctx.user, player.lavalinkPlayer);
       const waiting = Boolean(player.current);
       await player.enqueue(track);
@@ -447,8 +468,8 @@ async function run(ctx) {
       const voice = voiceFor(ctx);
       if (!ctx.query) return ctx.reply('Type a song name or link.');
       await ctx.defer();
-      await player.connect(voice, ctx.channel.id);
       player.textChannel = ctx.channel;
+      await player.connect(voice, ctx.channel.id);
       const track = await media.getTrack(ctx.query, ctx.user, player.lavalinkPlayer);
       const title = `[${clean(track.info.title)}](${track.info.uri || ''}) \`${friendlyDuration(track.info.duration / 1000)}\``;
       if (player.lavalinkPlayer?.queue?.current) {
