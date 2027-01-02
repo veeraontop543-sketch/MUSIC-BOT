@@ -285,22 +285,34 @@ const ICON = {
   off: E('stop', '1588934812109119498'),
 };
 
+// Button labels are plain text — Discord does not parse `<a:name:id>` markup
+// inside them, so an icon written into the label renders as literal text. It
+// has to travel in the component's own emoji field instead.
+function emojiOf(token) {
+  const m = /^<a?:([\w]+):(\d+)>$/.exec(String(token ?? ''));
+  return m ? { name: m[1], id: m[2], animated: String(token).startsWith('<a:') } : null;
+}
+
 // Two rows: transport on top, mode controls below. Stop is the only Danger
 // (red) button, everything else Secondary grey.
 function buttons(player) {
   const paused = Boolean(player?.lavalinkPlayer?.paused);
-  const button = (id, label, style = ButtonStyle.Secondary) =>
-    new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style);
+  const button = (id, label, icon, style = ButtonStyle.Secondary) => {
+    const b = new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style);
+    const emoji = emojiOf(icon);
+    if (emoji) b.setEmoji(emoji);
+    return b;
+  };
   return [
     new ActionRowBuilder().addComponents(
-      button('m_prev', `${ICON.prev} Prev`),
-      button('m_toggle', `${paused ? ICON.resume : ICON.pause} ${paused ? 'Resume' : 'Pause'}`),
-      button('m_skip', `${ICON.next} Next`)
+      button('m_prev', 'Prev', ICON.prev),
+      button('m_toggle', paused ? 'Resume' : 'Pause', paused ? ICON.resume : ICON.pause),
+      button('m_skip', 'Next', ICON.next)
     ),
     new ActionRowBuilder().addComponents(
-      button('m_autoplay', `${ICON.autoplay} AutoPlay`),
-      button('m_stop', `${ICON.stop} Stop`, ButtonStyle.Danger),
-      button('m_lyrics', `${ICON.lyrics} Lyrics`)
+      button('m_autoplay', 'AutoPlay', ICON.autoplay),
+      button('m_stop', 'Stop', ICON.stop, ButtonStyle.Danger),
+      button('m_lyrics', 'Lyrics', ICON.lyrics)
     )
   ];
 }
