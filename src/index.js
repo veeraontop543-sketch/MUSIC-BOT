@@ -240,6 +240,27 @@ function sourceLabel(id) {
   return SOURCE_LABEL[id] || id.charAt(0).toUpperCase() + id.slice(1);
 }
 
+// Animated icons for the panel buttons and control replies. Custom emoji only
+// resolve inside guilds the bot belongs to, so these come from the owner
+// servers — swapping one means editing this map. The note bubble can't use
+// them: Discord strips the emoji object from bot presence payloads, so that
+// one stays unicode.
+const ICON = {
+  prev: '<a:Arrow:1577715711198109736>',
+  previous: '<a:Arrow:1577715711198109736>',
+  toggle: '<a:blinking:1577715639626367027>',
+  pause: '<a:blinking:1577715639626367027>',
+  resume: '<a:blinking:1577715639626367027>',
+  skip: '<a:Dil_Arrow:1577715734409121874>',
+  next: '<a:Dil_Arrow:1577715734409121874>',
+  autoplay: '<a:4evr:1579904754312814662>',
+  loop: '<a:4evr:1579904754312814662>',
+  stop: '<a:cat_makeitstop:1579904730396762133>',
+  lyrics: '<a:chat:1568589259915399198>',
+  on: '<a:GREEN:1579904637551517728>',
+  off: '<a:RED:1579904879600865311>',
+};
+
 // Two rows: transport on top, mode controls below. Stop is the only Danger
 // (red) button, everything else Secondary grey.
 function buttons(player) {
@@ -248,14 +269,14 @@ function buttons(player) {
     new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style);
   return [
     new ActionRowBuilder().addComponents(
-      button('m_prev', 'Prev'),
-      button('m_toggle', paused ? 'Resume' : 'Pause'),
-      button('m_skip', 'Next')
+      button('m_prev', `${ICON.prev} Prev`),
+      button('m_toggle', `${ICON.toggle} ${paused ? 'Resume' : 'Pause'}`),
+      button('m_skip', `${ICON.skip} Next`)
     ),
     new ActionRowBuilder().addComponents(
-      button('m_autoplay', 'AutoPlay'),
-      button('m_stop', 'Stop', ButtonStyle.Danger),
-      button('m_lyrics', 'Lyrics')
+      button('m_autoplay', `${ICON.autoplay} AutoPlay`),
+      button('m_stop', `${ICON.stop} Stop`, ButtonStyle.Danger),
+      button('m_lyrics', `${ICON.lyrics} Lyrics`)
     )
   ];
 }
@@ -374,7 +395,18 @@ function actionLabel(action, player) {
 }
 
 // Shared by slash commands and buttons. Returns the reply text, or a payload object.
+// Wraps control() so every reply — slash, prefix, or panel button — picks up
+// that action's animated icon without touching each return site.
 async function control(player, action, user = null) {
+  const result = await controlBody(player, action, user);
+  const icon = action === 'autoplay' || action === 'loop'
+    ? (player?.[action === 'loop' ? 'loop' : 'autoplay'] ? ICON.on : ICON.off)
+    : ICON[action];
+  if (!icon || typeof result !== 'string') return result;
+  return `${icon} ${result}`;
+}
+
+async function controlBody(player, action, user = null) {
   if (action === 'pause') {
     const ok = await player.pause();
     if (ok) updatePanel(player);
