@@ -591,7 +591,7 @@ const MODULE_ICON = {
   'Server settings': ICON.search,
   'Info & meta': ICON.lyrics,
   'GIF management': ICON.play,
-  'Owner only: bot profile': '👑',
+  'Owner only: bot profile': ICON.play,
 };
 
 const MODULE_DESC = {
@@ -636,7 +636,7 @@ function helpHome() {
       `• **My Prefix is** \`${DEFAULT_PREFIX}\`\n` +
       `• **Total Commands:** \`${commands.length}\`\n` +
       `• **Use** \`/play\` **to get started!**\n\n` +
-      `👑 **System Architecture & Modules**\n` +
+      `**System Architecture & Modules**\n` +
       `${list}\n\n` +
       `-# 💡 *Select a module from the menu below to explore detailed command usage.*`
     )
