@@ -135,6 +135,10 @@ function applyPresence() {
   }
   const sent = client.user.setPresence({ status: profile.status, activities });
   saveProfile();
+  pushEvent('presence', {
+    status: profile.status,
+    activities: activities.map(a => ({ type: a.type, name: a.name, state: a.state ?? null }))
+  });
   return sent;
 }
 
