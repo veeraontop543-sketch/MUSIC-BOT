@@ -2,7 +2,7 @@ require('dotenv').config();
 const {
   Client, GatewayIntentBits, PresenceUpdateStatus, Events, MessageFlags, ActivityType,
   PermissionFlagsBits, EmbedBuilder, ButtonBuilder, ButtonStyle, ActionRowBuilder,
-  AttachmentBuilder, REST, Routes
+  StringSelectMenuBuilder, AttachmentBuilder, REST, Routes
 } = require('discord.js');
 const media = require('./media');
 const { createHealthServer, setDeps } = require('./healthServer');
@@ -560,6 +560,136 @@ const ADMIN = new Set(['247', 'leave', 'setprefix', 'cleargifs', 'setchannel', '
 const OWNERS = new Set(['1532533783235137647', '1434471542187884565']);
 const OWNER_ONLY = new Set(['setavatar', 'setbanner', 'setstatus', 'setnote']);
 const HELP = commands.map(c => c.name);
+
+// commands.js groups its entries under `── Section ──` comment markers in the
+// same order as the exported array, so walking the source assigns every command
+// to a module without duplicating the list here.
+function helpModules() {
+  const src = fs.readFileSync(path.join(__dirname, 'commands.js'), 'utf8');
+  const body = src.slice(src.indexOf('module.exports'));
+  const map = new Map();
+  let section = 'General';
+  for (const line of body.split('\n')) {
+    const sec = line.match(/──\s*(.+?)\s*──/);
+    if (sec) { section = sec[1].trim(); continue; }
+    const m = line.match(/\bcommand\(\s*'([^']+)'/);
+    if (m && !map.has(m[1])) map.set(m[1], section);
+  }
+  return map;
+}
+
+// Icons come from the bot's application emoji so they render in every guild.
+// The two without a close match in the pack stay unicode.
+const MODULE_ICON = {
+  Playback: ICON.nowplaying,
+  Filters: ICON.volume_up,
+  'Saved playlists': ICON.queue,
+  Favorites: ICON.favorite,
+  'Server-global playlists': '<a:playlist:1587160312749101066>',
+  DJ: ICON.shuffle,
+  'Server settings': ICON.search,
+  'Info & meta': ICON.lyrics,
+  'GIF management': ICON.play,
+  'Owner only: bot profile': '👑',
+};
+
+const MODULE_DESC = {
+  Playback: 'Play, pause, skip and queue tracks with 24/7 voice',
+  Filters: 'Audio effects: 8D, bassboost, nightcore, karaoke and more',
+  'Saved playlists': 'Build and play your own personal playlists',
+  Favorites: 'One-tap access to your favourite tracks',
+  'Server-global playlists': 'Shared playlists the whole server can play',
+  DJ: 'Restrict player control to the DJ role',
+  'Server settings': 'Panel channel, colours, language and prefix',
+  'Info & meta': 'Invite, support, vote and server profile',
+  'GIF management': 'Swap the player GIFs for your own',
+  'Owner only: bot profile': 'Avatar, banner, status and note bubble',
+};
+
+const helpFooter = c => ({
+  text: `Powered By ${c.user.username} Development™`,
+  iconURL: c.user.displayAvatarURL({ dynamic: true }),
+});
+
+// Modules in first-appearance order, skipping any with no commands (the GIF
+// section marker sits directly above the owner block).
+function helpSections() {
+  const map = helpModules();
+  const order = [];
+  for (const sec of map.values()) if (!order.includes(sec)) order.push(sec);
+  return order.filter(sec => [...map.values()].includes(sec) && commands.some(c => map.get(c.name) === sec));
+}
+
+function helpHome() {
+  const avatar = client.user.displayAvatarURL({ dynamic: true });
+  const map = helpModules();
+  const list = helpSections().map(sec => {
+    const n = commands.filter(c => map.get(c.name) === sec).length;
+    return `${MODULE_ICON[sec] || '•'} » **${sec}** \`[${n}]\``;
+  }).join('\n');
+  return new EmbedBuilder()
+    .setColor(accent())
+    .setAuthor({ name: `Hey , I'm ${client.user.username}™`, iconURL: avatar })
+    .setDescription(
+      `A high-fidelity music player built for 24/7 playback.\n\n` +
+      `• **My Prefix is** \`${DEFAULT_PREFIX}\`\n` +
+      `• **Total Commands:** \`${commands.length}\`\n` +
+      `• **Use** \`/play\` **to get started!**\n\n` +
+      `👑 **System Architecture & Modules**\n` +
+      `${list}\n\n` +
+      `-# 💡 *Select a module from the menu below to explore detailed command usage.*`
+    )
+    .setThumbnail(avatar)
+    .setFooter(helpFooter(client));
+}
+
+function helpModule(section) {
+  const avatar = client.user.displayAvatarURL({ dynamic: true });
+  const map = helpModules();
+  const cmds = commands.filter(c => map.get(c.name) === section);
+  const lines = cmds.map(c => `• \`/${c.name}\` ─ *${c.description}*`).join('\n') || 'No commands available';
+  return new EmbedBuilder()
+    .setColor(accent())
+    .setAuthor({ name: `${client.user.username} ─ ${section} Module`, iconURL: avatar })
+    .setDescription(
+      `### ${MODULE_ICON[section] || '•'} ${section} Operations (${cmds.length})\n` +
+      `> *${MODULE_DESC[section] || 'Module commands'}*\n\n` +
+      `${lines}\n\n` +
+      `-# Type \`/help <command>\` for detailed parameter usage.`
+    )
+    .setFooter(helpFooter(client));
+}
+
+function helpAll() {
+  const names = commands.map(c => `\`/${c.name}\``).sort().join('  ');
+  return new EmbedBuilder()
+    .setColor(accent())
+    .setTitle(`📜 All Commands (${commands.length})`)
+    .setDescription(names)
+    .setFooter(helpFooter(client));
+}
+
+function helpComponents() {
+  const menu = new StringSelectMenuBuilder()
+    .setCustomId('help_select_module')
+    .setPlaceholder('❯ Select Module of Your Desire...')
+    .addOptions([
+      { label: 'Home / Overview', value: 'home', description: 'Return to the main overview page', emoji: '🏠' },
+      ...helpSections().map(sec => ({
+        label: sec,
+        value: sec,
+        description: (MODULE_DESC[sec] || 'View commands').slice(0, 50),
+        emoji: emojiOf(MODULE_ICON[sec]) || MODULE_ICON[sec] || '🎵',
+      })),
+    ]);
+  return [
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId('help_home_btn').setLabel('Home').setStyle(ButtonStyle.Secondary).setEmoji('🏠'),
+      new ButtonBuilder().setCustomId('help_all_cmds_btn').setLabel('All Commands').setStyle(ButtonStyle.Secondary).setEmoji('📜')
+    ),
+    new ActionRowBuilder().addComponents(menu),
+  ];
+}
 const FILTERS = new Set(['8d', 'bassboost', 'bass', 'chipmunk', 'treblebass', 'karaoke', 'slowmo', 'pop',
   'equalizer', 'nightcore', 'speed', 'radio', 'soft', 'earrape', 'clearfilter']);
 const NODE_REQUIRED = new Set(['play', 'firstplay', 'spotify', 'join', '247',
@@ -626,17 +756,30 @@ async function run(ctx) {
   const prefix = store.get(guildId).prefix || DEFAULT_PREFIX;
   switch (name) {
     case 'help': {
-      const app = client.user.id;
-      const quick = ['play', 'skip', 'stop', 'leave', 'join'].map(c => `</${c}:${app}>`).join('  ');
-      const embed = new EmbedBuilder()
-        .setColor(accent())
-        .setTitle('Listening to')
-        .setDescription('`/play`')
-        .addFields({ name: 'Commands', value: quick, inline: false });
-      const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('help_all').setLabel('View All Commands').setStyle(ButtonStyle.Secondary)
-      );
-      return ctx.reply({ embeds: [embed], components: [row] }, true);
+      const msg = await ctx.reply({ embeds: [helpHome()], components: helpComponents() }, true);
+      if (!msg?.createMessageComponentCollector) return msg;
+      const collector = msg.createMessageComponentCollector({
+        filter: i => i.user.id === ctx.user.id,
+        time: 86400000,
+      });
+      collector.on('collect', async i => {
+        try {
+          if (i.customId === 'help_home_btn') {
+            await i.update({ embeds: [helpHome()], components: helpComponents() });
+          } else if (i.customId === 'help_all_cmds_btn') {
+            await i.update({ embeds: [helpAll()], components: helpComponents() });
+          } else if (i.customId === 'help_select_module') {
+            const picked = i.values[0];
+            await i.update({
+              embeds: [picked === 'home' ? helpHome() : helpModule(picked)],
+              components: helpComponents(),
+            });
+          }
+        } catch (err) {
+          console.error('[help] component failed:', err.message);
+        }
+      });
+      return msg;
     }
     case 'ping':
       return ctx.reply(`🏓 Pong! Gateway: ${client.ws.ping < 0 ? 'measuring' : `${Math.round(client.ws.ping)} ms`} • Response: ${Date.now() - ctx.createdTimestamp} ms`);
@@ -1103,13 +1246,10 @@ async function runMessage(message, name, query) {
 
 async function onInteraction(interaction) {
   if (!interaction.inGuild() || !(interaction.isChatInputCommand() || interaction.isButton())) return;
+  // /help runs its own collector, so its components are not player controls.
+  if (interaction.isButton() && interaction.customId.startsWith('help_')) return;
   try {
     if (interaction.isButton()) {
-      if (interaction.customId === 'help_all') {
-        const lines = [];
-        for (let i = 0; i < HELP.length; i += 6) lines.push(HELP.slice(i, i + 6).map(c => `\`/${c}\``).join('  '));
-        return await interaction.reply({ flags: PRIVATE, content: `**All commands (${HELP.length})**\n${lines.join('\n')}` });
-      }
       const player = getPlayer(interaction.guildId);
       const action = interaction.customId.replace('m_', '');
       const label = actionLabel(action, player);
