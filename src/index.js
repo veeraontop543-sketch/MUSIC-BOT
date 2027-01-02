@@ -93,6 +93,17 @@ const clean = text => String(text).replace(/\[/g, '(').replace(/\]/g, ')').slice
 const accent = guildId => store.get(guildId).embedColor ?? 0x5865F2;
 const accent2 = guildId => store.get(guildId).emojiColor ?? accent(guildId);
 
+// Bot profile state. setPresence replaces the WHOLE presence, so status and
+// note are kept here and re-applied together — otherwise clearing the note
+// would wipe "Listening to /play" too.
+const profile = { status: PresenceUpdateStatus.Online, note: null, noteEmoji: '' };
+
+function applyPresence() {
+  const activities = [{ name: '/play', type: ActivityType.Listening }];
+  if (profile.note) activities.push({ type: ActivityType.Custom, name: profile.noteEmoji || '', state: profile.note });
+  return client.user.setPresence({ status: profile.status, activities });
+}
+
 // The panel reads like a now-playing card: author row, linked title, the
 // Source/Duration/Author bullets, requester line, a divider, then the last
 // action taken. Everything sits in the description so the order holds.
@@ -395,6 +406,9 @@ function voiceFor(ctx) {
 
 const ADMIN = new Set(['247', 'leave', 'setprefix', 'cleargifs', 'setchannel', 'removesetchannel',
   'defaultvolume', 'adddj', 'toggledj', 'announce']);
+// Only these two accounts may touch the bot's own profile.
+const OWNERS = new Set(['1532533783235137647', '1434471542187884565']);
+const OWNER_ONLY = new Set(['setavatar', 'setbanner', 'setstatus', 'setnote']);
 const HELP = commands.map(c => c.name);
 const FILTERS = new Set(['8d', 'bassboost', 'bass', 'chipmunk', 'treblebass', 'karaoke', 'slowmo', 'pop',
   'equalizer', 'nightcore', 'speed', 'radio', 'soft', 'earrape', 'clearfilter']);
@@ -449,6 +463,9 @@ async function run(ctx) {
   const { name, guildId } = ctx;
   if (ADMIN.has(name) && !ctx.member.permissions.has(PermissionFlagsBits.ManageGuild)) {
     return ctx.reply('You need the Manage Server permission for that.');
+  }
+  if (OWNER_ONLY.has(name) && !OWNERS.has(ctx.user?.id)) {
+    return ctx.reply('Only owners can use the commands.');
   }
   if (!djAllowed(ctx)) return ctx.reply('Only the DJ role can control the player right now.');
   if (NODE_REQUIRED.has(name) && !client.lavalink.useable) {
@@ -534,6 +551,49 @@ async function run(ctx) {
       player.autoplay = !player.autoplay;
       store.set(guildId, { autoplay: player.autoplay });
       return ctx.reply(`Autoplay is ${player.autoplay ? 'ON' : 'OFF'}.`);
+    // ── Owner only: bot profile ─────────────────────────────
+    case 'setavatar': {
+      const source = ctx.attachment?.url || ctx.opts?.url || ctx.query;
+      if (!source) throw new Error('Attach an image or give an image URL.');
+      await client.user.setAvatar(source);
+      return ctx.reply('Avatar updated.');
+    }
+    case 'setbanner': {
+      const source = ctx.attachment?.url || ctx.opts?.url || ctx.query;
+      if (!source) throw new Error('Attach an image or give an image URL.');
+      await client.user.setBanner(source);
+      return ctx.reply('Profile background updated.');
+    }
+    case 'setstatus': {
+      const state = String(ctx.opts?.state || ctx.query || '').toLowerCase();
+      if (!['online', 'idle', 'dnd', 'invisible'].includes(state)) {
+        throw new Error('Use online, idle, dnd or invisible.');
+      }
+      profile.status = state;
+      await applyPresence();
+      return ctx.reply(`Status set to **${state}**.`);
+    }
+    case 'setnote': {
+      const isSlash = Boolean(ctx.opts);
+      let text = String(isSlash ? (ctx.opts.text || '') : (ctx.query || '')).trim();
+      let emoji = String(isSlash ? (ctx.opts.emoji || '') : '').trim();
+      if (!text && !emoji) {
+        profile.note = null;
+        profile.noteEmoji = '';
+        await applyPresence();
+        return ctx.reply('Note cleared.');
+      }
+      if (!emoji) {
+        // Split a leading emoji off so it renders as the bubble's icon.
+        const m = text.match(/^(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)\s*/u);
+        if (m) { emoji = m[1]; text = text.slice(m[0].length).trim(); }
+      }
+      profile.note = text || emoji;
+      profile.noteEmoji = text ? emoji : '';
+      await applyPresence();
+      const shown = [profile.noteEmoji, profile.note].filter(Boolean).join(' ');
+      return ctx.reply(`Note set to **${shown}**.`);
+    }
     case 'setprefix': {
       const value = ctx.query;
       if (!value || value.length > 5 || /\s|`|@/.test(value)) return ctx.reply('Use 1-5 characters: no spaces, @ or backticks.');
@@ -1109,9 +1169,8 @@ async function createClient() {
 
 async function onReady() {
   console.log(`✅ Logged in as ${client.user.tag}`);
-  client.user.setPresence({ status: PresenceUpdateStatus.Online });
   try {
-    await client.user.setActivity('/play', { name: '/play', type: ActivityType.Listening });
+    await applyPresence();
     await client.lavalink.init(client.user);
   } catch (err) {
     console.error('[lavalink] Could not initialize the audio node:', err.message);

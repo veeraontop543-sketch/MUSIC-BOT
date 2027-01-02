@@ -115,5 +115,24 @@ module.exports = [
   command('checkvote', 'Check if you are vote or not for the bot'),
 
   // ── GIF management ───────────────────────────────────────
+  // ── Owner only: bot profile ─────────────────────────────
+  command('setavatar', 'Owners only: change the bot avatar (DP)')
+    .addStringOption(o => o.setName('url').setDescription('Image URL').setRequired(false))
+    .addAttachmentOption(o => o.setName('image').setDescription('Or attach an image').setRequired(false)),
+  command('setbanner', 'Owners only: change the bot profile background')
+    .addStringOption(o => o.setName('url').setDescription('Image URL').setRequired(false))
+    .addAttachmentOption(o => o.setName('image').setDescription('Or attach an image').setRequired(false)),
+  command('setstatus', 'Owners only: change the bot status')
+    .addStringOption(o => o.setName('state').setDescription('Status to show').setRequired(true)
+      .addChoices(
+        { name: 'Online', value: 'online' },
+        { name: 'Idle', value: 'idle' },
+        { name: 'Do Not Disturb', value: 'dnd' },
+        { name: 'Invisible', value: 'invisible' }
+      )),
+  command('setnote', 'Owners only: change the bot note bubble')
+    .addStringOption(o => o.setName('text').setDescription('Note text, leave empty to clear').setRequired(false))
+    .addStringOption(o => o.setName('emoji').setDescription('Emoji before the text, e.g. 🔥').setRequired(false)),
+
   command('cleargifs', 'Go back to the built-in player GIFs')
 ].map(c => ({ ...c.toJSON(), contexts: [0, 1, 2] }));
