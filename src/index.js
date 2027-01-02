@@ -582,10 +582,10 @@ function helpModules() {
 // The two without a close match in the pack stay unicode.
 const MODULE_ICON = {
   Playback: ICON.nowplaying,
-  Filters: ICON.volume_up,
+  Filters: ICON.up,
   'Saved playlists': ICON.queue,
   Favorites: ICON.favorite,
-  'Server-global playlists': '<a:playlist:1587160312749101066>',
+  'Server-global playlists': ICON.replay,
   DJ: ICON.shuffle,
   'Server settings': ICON.search,
   'Info & meta': ICON.lyrics,
